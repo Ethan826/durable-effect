@@ -254,12 +254,73 @@ const visible = (state) => {
   return cur ? `${cur.n}:${cur.trace.length}:${cur.stalled}` : "none";
 };
 
+const isPrimitive = (value) =>
+  value === null ||
+  (typeof value !== "object" && typeof value !== "function");
+
+// An array with the array prototype, or an object with the object one.
+// Null-prototype objects, class instances, Maps, Sets and functions fail.
+const isPlain = (value) => Object.getPrototypeOf(value) ===
+  (Array.isArray(value) ? Array.prototype : Object.prototype);
+
+// Thrown inside the copy when it meets data that is not plain; copyData
+// then copies the whole state with structuredClone instead.
+const NOT_PLAIN = new Error("not plain data");
+
+// Only indices present in the source are copied, so holes stay holes, as
+// they do under structuredClone.
+const copyArray = (value) => {
+  const out = new Array(value.length);
+  for (let i = 0; i < value.length; i += 1) {
+    if (i in value) out[i] = copyValue(value[i]);
+  }
+  return out;
+};
+
+// `out[key] = ...` would set the prototype for a key named "__proto__",
+// so that one key is defined as an own key instead.
+const copyObject = (value) => {
+  const out = {};
+  for (const key of Object.keys(value)) {
+    const item = copyValue(value[key]);
+    if (key !== "__proto__") out[key] = item;
+    else Object.defineProperty(out, key, {
+      value: item, enumerable: true, writable: true, configurable: true,
+    });
+  }
+  return out;
+};
+
+const copyValue = (value) => {
+  if (isPrimitive(value)) return value;
+  if (!isPlain(value)) throw NOT_PLAIN;
+  return Array.isArray(value) ? copyArray(value) : copyObject(value);
+};
+
+// A deep copy of the state. Plain data (plain objects, arrays and
+// primitives), which is every state the grammar's generator produces, gets
+// a plain recursive copy, much faster than structuredClone. Objects shared
+// within a state (the limits, the program, a command in the journal and in
+// the trace) become separate copies; that is safe because nothing writes
+// in place to a shared object. Anything else (for example the prototype
+// that an operation named "__proto__" gives opText) falls back to
+// structuredClone of the whole state, so behaviour never differs from the
+// old copy.
+const copyData = (state) => {
+  try {
+    return copyValue(state);
+  } catch (error) {
+    if (error !== NOT_PLAIN) throw error;
+    return structuredClone(state);
+  }
+};
+
 /** Take one choice. The old state is not changed. */
 export const step = (state, choice) => {
   if (!choices(state).includes(choice)) {
     throw new Error(`not an available choice: ${choice}`);
   }
-  const next = structuredClone(state);
+  const next = copyData(state);
   const resuming = next.env.phase === "suspended";
   const seen = visible(next);
   applyChoice(next, choice);
@@ -339,8 +400,9 @@ const curKey = (cur) => {
 // - done (finished attempts' records): excluded, but its count kept. They
 //   are in the stream and nothing reads them except the count, which
 //   numbers the next attempt.
-// - limits, opText, invocationId: excluded here because they are fixed by
-//   the program and the limits, which the key holds at its top.
+// - limits, opText, invocationId: excluded because they are fixed by the
+//   program and the limits, which are fixed for a whole search (see
+//   stateKey).
 // - journal, notified, trueTime, ticks, cancels, phase, outcome, children,
 //   childOfCmd, childOfKey, sampleTime: kept. The server, the VM, the
 //   schedule's bounds, R1's stall, the samples' trueTime (sampleTime is
@@ -351,8 +413,9 @@ const envKey = (e) => {
   return { ...rest, doneCount: done.length, cur: curKey(cur) };
 };
 
-// The executor: kept whole except its copy of the program and its config,
-// which the key holds at its top. Its fibers, operations, cause queue,
+// The executor: kept whole except its copy of the program and its config
+// (the invocation id, the inactivity limit and the mutant), which are
+// fixed for a whole search (see stateKey). Its fibers, operations, cause queue,
 // pending sample, L and the sleeps' anchors, opCount (compensation keys),
 // draws, wrappers, aborts and their times, freeze, closing and warnings
 // all decide later steps. It is excluded when dead, that is outside an
@@ -369,9 +432,11 @@ const execKey = (state) => {
  * for every choice, steps to states with equal keys that append the same
  * new stream items. Object key order is kept, not sorted, because the
  * model iterates objects in insertion order. The queue is empty between
- * steps, and silentTick is kept because it filters the choices. */
+ * steps, and silentTick is kept because it filters the choices. The
+ * program, mutant and limits are left out: they are fixed for a whole
+ * search (one call of initial and the states stepped from it), and keys
+ * are only compared within one search. */
 export const stateKey = (state) => JSON.stringify({
-  program: state.program, mutant: state.mutant, limits: state.limits,
   silentTick: state.silentTick, queue: state.queue,
   env: envKey(state.env), exec: execKey(state),
 });
