@@ -104,39 +104,31 @@ const runResult = (journal, op) => {
 };
 const outputIdx = (journal) => journal.find((e) => e.e === 'output')?.idx ?? Infinity;
 
-// Wraps a claim into a monitor. A claim is { x0(), start(a, item, P, x),
-// event(a, e, P, x), turnEnd(a, seg, P, x), end(a, item, P, x),
-// final(x, item, P) }; every part is optional and mutates the clones it is
-// given. `end` sees a.cut.
-// A fast copy of plain JSON.
-const copy = (v) => {
-  if (v === null || typeof v !== 'object') return v;
-  if (Array.isArray(v)) {
-    const out = new Array(v.length);
-    for (let i = 0; i < v.length; i += 1) out[i] = copy(v[i]);
-    return out;
-  }
-  const out = {};
-  for (const k in v) out[k] = copy(v[k]);
-  return out;
-};
-
 // Copy-on-write. A step never mutates the state it is given: it shallow-
 // copies the state and copies only what the step writes in place.
 // - The program index is written once, then shared.
-// - The cross-attempt summary x is written only by start, end and final
-//   hooks, so a trace event shares it; a boundary item copies it.
+// - The cross-attempt summary x is written only by end hooks and the
+//   helpers they call; start, event, turnEnd and final hooks only read it.
 // - On a trace event the open attempt is shallow-copied (its scalar fields
 //   are then the step's own), and only the fields written in place are
 //   copied: the base's commands and open turn when the event writes them,
-//   and the fields the claim lists in `mut` for the event's type. Every other field of the attempt is only ever replaced,
-//   never written in place, so sharing it is safe. monitors.test.mjs checks
-//   on every history that no step changes its input.
+//   and the fields the claim lists in `mut` for the event's type. Every
+//   other field of the attempt is only ever replaced, never written in
+//   place, so sharing it is safe. monitors.test.mjs checks on every
+//   history that no step changes its input.
 // - On a boundary item: attemptStart builds a fresh attempt, and its start
 //   hooks only read x; attemptEnd's end and turnEnd hooks only read the
-//   attempt and replace its scalar fields, and the attempt is dropped after
-//   them, so a shallow copy suffices; x is copied whole there and at
-//   invocationEnd, where hooks append to it.
+//   attempt in place and replace whole top-level fields of it (S7's
+//   turnEnd may set a.hit or a.pend to an object), and the attempt is
+//   dropped after them, so a shallow copy suffices.
+// - x is copied two levels deep at attemptEnd, because end hooks set its
+//   fields or set and append entries of the arrays and maps it holds,
+//   and never write deeper. Everywhere else, invocationEnd included, x is
+//   shared.
+// - Stream values stay faithful. Sharing, and copyTo's spread at its last
+//   level, keep own keys such as "__proto__" that JSON.parse can give a
+//   delivered value; the old deep copy assigned with out[k] = and dropped
+//   them. (copyTo assigns only x's own top-level keys, the claims' names.)
 // Copies v to the given depth and shares what lies deeper.
 const copyTo = (v, depth) => {
   if (depth === 0 || v === null || typeof v !== 'object') return v;
@@ -190,8 +182,12 @@ const stepEvent = (claim, M0, item) => {
 };
 
 const stepBoundary = (claim, M0, item) => {
-  const writesX = item.s === 'attemptEnd' || item.s === 'invocationEnd';
-  const M = { P: M0.P, a: M0.a && { ...M0.a }, x: writesX ? copy(M0.x) : M0.x, verdict: null };
+  // Only end hooks write x, at most two levels deep (see above). Sharing x
+  // (invocationEnd and the rest) and copyTo's spread (attemptEnd) keep own
+  // keys such as "__proto__", which the old out[k] = copy dropped, so
+  // stream values stay faithful.
+  const x = item.s === 'attemptEnd' ? copyTo(M0.x, 2) : M0.x;
+  const M = { P: M0.P, a: M0.a && { ...M0.a }, x, verdict: null };
   if (item.s === 'program') M.P = indexProgram(item.program);
   if (item.s === 'attemptStart') {
     M.a = { ...baseAttempt(item), ...(claim.fresh ? claim.fresh(item) : {}) };
@@ -217,8 +213,8 @@ const stepBoundary = (claim, M0, item) => {
 // Wraps a claim into a monitor. A claim is { x0(), fresh(item),
 // start(a, item, P, x), event(a, e, P, x), turnEnd(a, seg, P, x, nextPos),
 // end(a, item, P, x), final(x, item, P) }; every part is optional and may
-// write only the copies it is given (a, and x outside event hooks). `end`
-// sees a.cut.
+// write only the copies it is given: a, and x in end hooks only, at most
+// two levels deep. `end` sees a.cut.
 const monitor = (id, claim0) => {
   const mut0 = Object.fromEntries(Object.entries(claim0.mut ?? {}).map(([t, f]) => [t, parseFields(f)]));
   const claim = { ...claim0, mut0 };
