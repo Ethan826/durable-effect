@@ -105,6 +105,7 @@ stops `tier.mjs` with an error and exit 1, before the report; with
 | Predicates accept correct and reject violating histories | `node predicates.test.mjs` | each predicate has its counterexample |
 | Monitors agree with predicates | `node monitors.test.mjs` | blind S7, P2 and S12 monitors must disagree |
 | Equal state keys have identical futures | `node statekey.check.mjs` | `... broken` drops true time and must fail |
+| The SDK's own commands are traced as `sdkIssue` | `node sdkissue.check.mjs` | failed on its witnesses before `env.mjs` emitted the event |
 | Clock readings and ticks change nothing else | `node slice.check.mjs readings` / `ticks` | `readings-control` and `ticks-control` must fail |
 | Search counts, cap and key | `node merged.test.mjs` | failed on old search |
 | Merging hides no failure | `FREEZE=1 node merged.check.mjs 4 150000` | below |

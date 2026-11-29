@@ -258,13 +258,19 @@ export const appendCancel = (env) => {
 // ---- the VM (A1, A2, A3, A4, A8, A10, A42) ----
 
 // A3, A42: at the await that observes a signal, the SDK journals a cancel
-// for every call issued since the previous signal.
-const sdkCancels = (env) => {
+// for every call issued since the previous signal. Each is traced as
+// `sdkIssue`, live and on replay, naming the cancel entry observed
+// (signalIdx); a replay mismatch ends the attempt and is not traced.
+const sdkCancels = (env, signalIdx) => {
   const calls = env.cur.sdkCalls;
   env.cur.sdkCalls = [];
   for (const target of calls) {
-    issue(env, { c: "cancelCall", target, by: "sdk" });
+    const cmd = { c: "cancelCall", target, by: "sdk" };
+    const cmdIdx = issue(env, cmd);
     if (!env.cur || env.cur.over) return;
+    if (cmdIdx >= 0) {
+      env.cur.trace.push({ t: "sdkIssue", cmdIdx, cmd, signalIdx });
+    }
   }
 };
 
@@ -301,7 +307,7 @@ const moveArrivals = (env, set, push) => {
     const entry = env.journal[cur.inbox[cur.moved]];
     cur.moved += 1;
     if (entry.e === "cancel") {
-      sdkCancels(env);
+      sdkCancels(env, entry.idx);
       push({ type: "consume", entry: structuredClone(entry) });
       return "resolved";
     }
