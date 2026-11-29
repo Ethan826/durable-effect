@@ -97,8 +97,9 @@ const countWithP = (program) => {
 };
 
 // Every 7th program at 1 fiber, 2 statements, 1 operation, and the cap one.
+const everySeventh = (_, i) => i % 7 === 0;
 const keyPrograms = () => [capProgram, ...[...model.programs(
-  { fibers: 1, statements: 2, ops: 1 })].filter((_, i) => i % 7 === 0)];
+  { fibers: 1, statements: 2, ops: 1 })].filter(everySeventh)];
 
 const checkKey = () => {
   const programs = keyPrograms();

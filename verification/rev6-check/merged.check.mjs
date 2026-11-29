@@ -122,8 +122,9 @@ const pairs = [
 pairs.forEach(comparePair);
 
 const byCount = ([, a], [, b]) => b - a;
+const tagWithCount = ([tag, n]) => `${tag} (${n})`;
 const mostMissed = [...totals.missed].sort(byCount).slice(0, 5)
-  .map(([tag, n]) => `${tag} (${n})`).join(", ") || "none";
+  .map(tagWithCount).join(", ") || "none";
 console.log(`compared ${totals.compared} (program, model) pairs, ` +
   `${totals.withFailures} with failures, skipped ${totals.skipped} ` +
   `over the cap, ${totals.differences} different`);

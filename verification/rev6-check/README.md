@@ -24,8 +24,69 @@ The three parts import nothing from one another.
   merged: each arrival at a leaf is judged and counted, so `nodes` counts
   interior nodes and `leaves` counts leaf arrivals. The node cap counts
   interior nodes explored. `tier.mjs` runs it over every program within
-  bounds on worker threads. `check.mjs` is the first, unmerged gate and is
-  superseded by `tier.mjs`.
+  bounds on worker threads (see "Running the tier"). `check.mjs` is the
+  first, unmerged gate and is superseded by `tier.mjs`.
+
+## Running the tier
+
+    node tier.mjs <fibers> <statements> <ops> [workers] [nodeCap]
+      [main|clock] [--shard k/n] [--out FILE]
+    node tier-merge.mjs --bounds <fibers> <statements> <ops>
+      --tier main|clock FILE...
+
+`tierlib.mjs` does the work. Each program gives one record: its
+generator index, tier, node cap, program, node and leaf counts, whether
+it hit the cap, its first witness for each failing statement, and its
+boundary tag counts. The report combines the records in index order. A
+statement's witness comes from the lowest-index program that fails it,
+and every program over the cap is listed. So the report is the same
+whatever the worker count, the order records finish in, or the shards
+they came from. Only the header's timing differs.
+
+- `--shard k/n` runs only the programs whose generator index is `k`
+  modulo `n`. Options go after all six positional arguments.
+- `--out FILE` makes the main thread append each finished record to
+  `FILE` as one JSON line. A rerun with the same arguments skips the
+  programs already recorded, so a stopped job resumes. A last line cut
+  short by a kill is removed first. The report covers every record in
+  the file.
+- `tier-merge.mjs` reads the files of every shard and prints the same
+  report, with `merged from N files` in place of the timing. Before the
+  verdict it lists any program of the tier that no file has (`missing`)
+  and any record whose index is outside the tier (`unexpected`).
+
+Record files are written by `tier.mjs`. Their validation is there to
+catch a truncated or corrupted file and records from a different run
+(tier, cap, shard or program). It does not catch a deliberately forged
+record: beyond these checks, a record's internal consistency is not
+verified.
+
+The merge's verdict is the first that applies:
+
+1. `TIER FAILS` if a statement fails or a program is over the cap;
+2. `TIER INCOMPLETE` if an index is missing or unexpected;
+3. `TIER PASSES` otherwise.
+
+`tier.mjs` ends `TIER FAILS` or `TIER PASSES` by the first rule alone.
+
+Both tools exit 1 on a failing statement or a program over the cap, and
+the merge also on a missing or an unexpected index. Otherwise they exit
+0 when the report is printed. A worker that dies (out of memory, say)
+stops `tier.mjs` with an error and exit 1, before the report; with
+`--out`, a rerun resumes. They exit 2, before any report, on:
+
+- bad arguments (the usage is printed);
+- a record file that cannot be read: missing, a directory, or
+  unreadable (`tier.mjs` creates its file first, so for it also one it
+  cannot create);
+- a malformed line: not UTF-8, not JSON, or a field of the wrong type;
+- a record whose node count is over its cap, or that is marked capped
+  with a node count other than its cap;
+- a record of another tier, a program that is not the generator's
+  program at its index, or two records for one index;
+- for `tier.mjs`, a record with another cap or an index outside its
+  shard;
+- for the merge, records with different caps, or a last line cut short.
 
 ## Tools (`tools/`, run from this directory)
 
@@ -50,6 +111,7 @@ The three parts import nothing from one another.
 | Merging adds no boundary tag | `FREEZE=1 node merged.check.mjs 4 150000` | `FREEZE=1 SPURIOUS_TAG=1 node merged.check.mjs 4 150000` must exit 1 |
 | Every mutant differs from the base model | `witnesses.mjs` (`replayWitness`) | each witness differs by construction |
 | Verdicts | `node tick.check.mjs 2 2 2` | `node tick.check.mjs control 1 2 1` |
+| Shards, record files and resume give the same report | `node tier.test.mjs` | failed before `tierlib.mjs` existed; checks rejected records, a duplicate and a missing index |
 
 `merged.check.mjs` also compares boundary coverage: the tags reached over
 every leaf of the unmerged search against those over every leaf arrival of
