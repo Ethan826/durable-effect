@@ -91,7 +91,7 @@ stops `tier.mjs` with an error and exit 1, before the report; with
 ## Tools (`tools/`, run from this directory)
 
 - `judge-witnesses.mjs`: judges every mutant's witness; the base must pass and the mutant fail.
-  On 2026-11-24, 19 of 20 mutants are caught; `handlerScheduler` (M8) is not.
+  `witnesses.mjs` has 10 witnesses; on 2026-11-29, 9 of them are caught.
 - `estimate-tier.mjs`: estimates a tier's cost from a seeded sample of programs. Run it before
   the 3-statement tier.
 - `random-walks.mjs`, `smallest-witness.mjs`, `replay-path.mjs`: random walks through the

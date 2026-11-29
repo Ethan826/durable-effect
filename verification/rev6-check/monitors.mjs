@@ -524,7 +524,9 @@ const skippedMember = (a, journal) => {
 // (cancels count only before the root's exit and the freeze), and for each
 // blocked violation the results then queued that a later turn could name.
 
-const FREEZE_OK = new Set(['consume', 'abort', 'warn', 'done', 'settle', 'propose', 'wrapper']);
+// An sdkIssue is the SDK's own action, not the executor's.
+const FREEZE_OK = new Set(['consume', 'abort', 'warn', 'done', 'settle',
+  'propose', 'wrapper', 'sdkIssue']);
 
 const quietFrozen = (a, e) => {
   if (a.freeze === null || e.pos <= a.freeze) return;
@@ -921,18 +923,16 @@ const deliverS12 = (a, e) => {
 // cancellation, the first cancel turn's summary until it is judged.
 
 const S13 = {
-  mut: { issue: ['maxRefs', 'issuedAt'], consume: ['maxRefs', 'signals', 'queueKinds'] },
-  fresh: () => ({ cancelSeen: false, cancelTurns: 0, rootCancels: 0, firstSeg: null, inFirst: false,
-    inLater: false, consumedCancel: false, queueKinds: {}, signals: [], maxRefs: [], issuedAt: {} }),
-  start: (a, item) => { a.journalIn = item.journalIn; },
+  mut: { consume: ['queueKinds'], sdkIssue: ['sdkSignals'] },
+  fresh: () => ({ cancelSeen: false, cancelTurns: 0, rootCancels: 0,
+    firstSeg: null, inFirst: false, inLater: false, consumedCancel: false,
+    queueKinds: {}, sdkSignals: [] }),
   event: (a, e, P) => {
-    // For attributing SDK cancels: the consumed signals' positions, each
-    // command's first issue, and where the largest journal index named so
-    // far grew.
-    const ref = e.t === 'issue' ? e.cmdIdx : e.t === 'consume' ? e.entryIdx : null;
-    if (ref !== null && (a.maxRefs.length === 0 || ref > a.maxRefs.at(-1).idx)) a.maxRefs.push({ pos: e.pos, idx: ref });
-    if (e.t === 'issue' && !(e.cmdIdx in a.issuedAt)) a.issuedAt[e.cmdIdx] = e.pos;
-    if (e.t === 'consume' && e.entry?.e === 'cancel') a.signals.push(e.pos);
+    // The signals the SDK's own commands name, judged at the attempt's end
+    // against the journal's first cancel entry.
+    if (e.t === 'sdkIssue' && !a.sdkSignals.includes(e.signalIdx)) {
+      a.sdkSignals.push(e.signalIdx);
+    }
     if (e.t === 'consume') {
       a.queueKinds[e.entryIdx] = e.entry?.e === 'cancel';
       if (e.entry?.e === 'cancel') a.consumedCancel = true;
@@ -976,21 +976,20 @@ const interruptS13 = (a, e, P) => {
   if (a.rootExit !== null) hit(a, fail('cancellation interrupt after the root exited'));
 };
 
-// An SDK cancel new in this attempt belongs to the last signal consumed
-// before the first event naming a later journal index; one belonging to
-// the k-th signal (k >= 2) must not target a call issued before signal k-1.
+// Each SDK cancel must target a call, and every sdkIssue of the attempt must
+// name the journal's first cancel entry, the only signal that may make the
+// SDK cancel anything.
+const notACall = (journal) => (e) => e.e === 'cmd'
+  && e.cmd.c === 'cancelCall' && e.cmd.by === 'sdk'
+  && journalCmd(journal, e.cmd.target)?.c !== 'call';
+
 const sdkCancels = (a, journal) => {
-  const inSet = new Set(a.journalIn.map((e) => e.idx));
-  const bad = journal.find((e) => {
-    if (e.e !== 'cmd' || e.cmd.c !== 'cancelCall' || e.cmd.by !== 'sdk') return false;
-    if (journalCmd(journal, e.cmd.target)?.c !== 'call') return true;
-    if (inSet.has(e.idx)) return false;
-    const point = a.maxRefs.find((r) => r.idx > e.idx)?.pos ?? Infinity;
-    const k = a.signals.filter((pos) => pos < point).length;
-    const issued = a.issuedAt[e.cmd.target] ?? -Infinity;
-    return k >= 2 && issued < a.signals[k - 2];
-  });
-  return bad ? fail('a later cancel signal made the SDK cancel a call', bad) : null;
+  const bad = journal.find(notACall(journal));
+  if (bad) return fail('SDK cancelled something that is not a call', bad);
+  const first = journal.find((e) => e.e === 'cancel')?.idx;
+  const later = a.sdkSignals.find((idx) => idx !== first);
+  return later === undefined ? null
+    : fail('a later cancel signal made the SDK cancel a call', { later });
 };
 
 // =====================================================================
@@ -1119,9 +1118,10 @@ const S14d = {
 
 const S15 = {
   mut: { issue: ['calls', 'comps', 'cancelled', 'owed:2'], interrupt: ['interrupted'],
-    consume: ['done', 'idsIn', 'owed:2'], release: ['owed:2'] },
-  fresh: () => ({ rootCancelled: false, comps: [], calls: {}, done: [], interrupted: [],
-    cancelled: [], owed: [], seg409: false, segCancelInt: false }),
+    consume: ['done', 'idsIn', 'owed:2'], release: ['owed:2', 'exited'] },
+  fresh: () => ({ rootCancelled: false, comps: [], calls: {}, done: [],
+    interrupted: [], exited: [], cancelled: [], owed: [], seg409: false,
+    segCancelInt: false }),
   event: (a, e, P) => {
     if (e.t === 'turn') { a.seg409 = false; a.segCancelInt = false; }
     if (e.t === 'interrupt') {
@@ -1134,6 +1134,7 @@ const S15 = {
       if (e.cmd.c === 'send' && a.rootCancelled && !P.daemon[P.ops[e.cmd.op]?.fiber]) a.comps.push(e.cmdIdx);
     }
     if (e.t === 'consume') consumeS15(a, e);
+    if (e.t === 'release') exitS15(a, e, P);
     if (e.t === 'release' && P.ops[e.op]?.s === 'call') releaseS15(a, e);
     if (e.t === 'issue' && e.cmd?.c === 'cancelCall' && e.cmd.by === 'executor') cancelS15(a, e, P);
     if (e.t === 'deliver') {
@@ -1161,6 +1162,13 @@ const consumeS15 = (a, e) => {
   }
 };
 
+// A fiber's exit releases the calls it issued and never awaited; like an
+// interruption, that allows the executor to cancel them (M15).
+const exitS15 = (a, e, P) => {
+  const own = e.cause === 'exit' && P.ops[e.op]?.fiber === e.fiber;
+  if (own && !a.exited.includes(e.op)) a.exited.push(e.op);
+};
+
 const releaseS15 = (a, e) => {
   const call = a.calls[e.op];
   if (!call || a.comps.includes(call.idx) || a.done.includes(e.op)) return;
@@ -1175,7 +1183,8 @@ const cancelS15 = (a, e, P) => {
   if (a.comps.includes(e.cmd.target)) hit(a, fail('executor cancelled a compensation'));
   if (a.done.includes(op)) hit(a, fail('executor cancelled a completed call'));
   const owner = P.ops[op]?.fiber;
-  const fine = a.interrupted.includes(owner) || (!P.daemon[owner] && a.rootCancelled) || closing(a) <= e.pos;
+  const fine = a.interrupted.includes(owner) || a.exited.includes(op)
+    || (!P.daemon[owner] && a.rootCancelled) || closing(a) <= e.pos;
   if (!fine) hit(a, fail('executor cancelled a call of a fiber it did not interrupt'));
   if (!a.cancelled.includes(op)) a.cancelled.push(op);
   a.owed.filter((o) => o.idx === e.cmd.target && o.idReady).forEach((o) => { o.ok = true; });
@@ -1278,7 +1287,8 @@ const S16b = {
 // Only a new turn (of any cause) may not come between a done and its settle:
 // events of the turn in which the closure completed may follow it.
 const DONE_GAP = new Set(['turn']);
-const PREFIX_OK = new Set(['done', 'settle', 'propose', 'wrapper', 'consume', 'warn']);
+const PREFIX_OK = new Set(['done', 'settle', 'propose', 'wrapper',
+  'consume', 'warn', 'sdkIssue']);
 const FROZEN_FORBIDS = new Set(['turn', 'deliver', 'issue', 'enter']);
 
 const lifeS16b = (a, e) => {

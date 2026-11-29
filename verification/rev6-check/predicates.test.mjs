@@ -4,6 +4,7 @@
 // through every predicate, so a predicate that rejects a correct history
 // fails here. Exits non-zero on any failure.
 
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { predicates, pairPredicates, boundaries } from './predicates.mjs';
 
@@ -29,6 +30,8 @@ const T = {
   settle: (op, cmdIdx, outcome) => ({ t: 'settle', op, cmdIdx, outcome }),
   propose: (op, cmdIdx, outcome) => ({ t: 'propose', op, cmdIdx, outcome }),
   issue: (cmdIdx, fiber = 'f0') => ({ t: 'issue', fiber, cmdIdx }),
+  sdkIssue: (cmdIdx, target, signalIdx) => ({ t: 'sdkIssue', cmdIdx,
+    cmd: { c: 'cancelCall', target, by: 'sdk' }, signalIdx }),
   consume: (entryIdx) => ({ t: 'consume', entryIdx }),
   sample: (cmdIdx, reading, trueTime = reading) =>
     ({ t: 'sample', cmdIdx, reading, trueTime }),
@@ -143,6 +146,33 @@ const FREEZE = hist(
       T.deliver('r1', ok('v')), T.exit('success')],
     effects: [eff('r1', 'ok', { attempt: 1 })] }),
   ], 'success');
+
+// A cancel signal is journaled while the retryable run's attempt is frozen;
+// the SDK observes it and cancels the call c1. The sdkIssue right after the
+// freeze is the SDK's action, not the executor's, so S6 and S16b accept it.
+// The history ends with that attempt.
+const FROZEN_SDK_PROGRAM = prog([{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'run', op: 'r1', behaviour: 'retryable' }, { s: 'await', op: 'r1' },
+  ret]);
+const FROZEN_SDK_J0 = J(S(), N(0, ok(0)), C('call', 'c1'), C('run', 'r1'),
+  X(), CC(2, 'sdk'));
+const FROZEN_SDK = hist(FROZEN_SDK_PROGRAM, [
+  att({ journalOut: FROZEN_SDK_J0,
+    trace: [...first(), T.issue(2), T.issue(3), T.freeze(), T.consume(4),
+      T.sdkIssue(5, 2, 4)],
+    effects: [eff('r1', 'retryable')], end: { kind: 'retry', at: 8 } }),
+], null, [{ key: null, viaCmd: 2, attempt: 0, kind: 'call', ran: 0,
+  cancelled: true, killed: false }]);
+
+// As FROZEN_SDK, but r1 settles retryably first and the SDK's sdkIssue comes
+// between that settle and the freeze, where S16b allows it (M8 prefix).
+const FROZEN_SDK_PREFIX = edit(FROZEN_SDK, (h) => {
+  const a = h.attempts[0];
+  a.trace = [...first(), T.issue(2), T.issue(3), T.wrapper('r1', 3),
+    T.enter('r1', 3), T.settle('r1', 3, 'retryable'), T.consume(4),
+    T.sdkIssue(5, 2, 4), T.freeze(), T.propose('r1', 3, 'retryable')];
+  a.end.at = a.trace.length - 1;
+});
 
 // A call whose child answers 409; the root fails terminally.
 const CALL409 = hist(
@@ -583,7 +613,8 @@ const RECANCEL_OK = hist(RECANCEL_PROGRAM, [
   att({ n: 1, journalIn: RECANCEL_J0,
     journalOut: [...RECANCEL_J0, ...J(...Array(10).fill(null), CC(2, 'sdk'), S(), N(11, ok(2)),
       O('cancelled')).slice(10)],
-    trace: [...RECANCEL_T0, T.consume(8), T.turn('journal', 8), T.issue(11), T.consume(9),
+    trace: [...RECANCEL_T0, T.sdkIssue(10, 2, 8), T.consume(8),
+      T.turn('journal', 8), T.issue(11), T.consume(9),
       T.consume(12), T.sample(11, 2), T.interrupt('f0', 'cancel'), T.release('s1', 'interrupt'),
       T.exit('cancelled')] }),
 ], 'cancelled', RECANCEL_CHILD);
@@ -591,13 +622,25 @@ const RECANCEL_BAD = edit(RECANCEL_OK, (h) => {
   const a = h.attempts[1];
   a.journalOut = [...RECANCEL_J0, ...J(...Array(10).fill(null), S(), N(10, ok(2)), CC(2, 'sdk'),
     O('cancelled')).slice(10)];
-  a.trace = [...RECANCEL_T0, T.consume(8), T.turn('journal', 8), T.issue(10), T.consume(9),
-    T.consume(11), T.sample(10, 2), T.interrupt('f0', 'cancel'), T.release('s1', 'interrupt'),
+  a.trace = [...RECANCEL_T0, T.consume(8), T.turn('journal', 8), T.issue(10),
+    T.sdkIssue(12, 2, 9), T.consume(9), T.consume(11), T.sample(10, 2),
+    T.interrupt('f0', 'cancel'), T.release('s1', 'interrupt'),
     T.exit('cancelled')];
   a.end.at = a.trace.length - 1;
 });
 
-const VALID = { DONE_SAME_TURN, RECANCEL_OK, LIFE_REPLAY, RETRY_LATE_OK, SAMPLE_KILLED_OK, DONE_OK, TWO_RETRY, GATE_OK, SAMPLE_OK, RETRY2, CLOSE_REABORT, EXIT_RUN, EXIT_CALL, EXIT_REABORT, DROP, HELD, CUT_BEFORE_SAMPLE, CUT_AFTER_SAMPLE,
+// Histories the model produced for issue #55 (fixtures/issue55/README.md):
+// the SDK cancels a call on the first cancel signal after a replay (S13),
+// and the executor cancels a call its fiber exited without awaiting (S15).
+const fixture = (name) => JSON.parse(readFileSync(
+  new URL(`./fixtures/issue55/${name}.json`, import.meta.url), 'utf8')).history;
+const ISSUE55 = Object.fromEntries(['A-S13', 'B-S13', 'C-S13', 'B-S15',
+  'C-S15'].map((name) => [`ISSUE55_${name}`, fixture(name)]));
+
+const VALID = { ...ISSUE55, FROZEN_SDK, FROZEN_SDK_PREFIX,
+  DONE_SAME_TURN, RECANCEL_OK, LIFE_REPLAY, RETRY_LATE_OK, SAMPLE_KILLED_OK,
+  DONE_OK, TWO_RETRY, GATE_OK, SAMPLE_OK, RETRY2, CLOSE_REABORT, EXIT_RUN,
+  EXIT_CALL, EXIT_REABORT, DROP, HELD, CUT_BEFORE_SAMPLE, CUT_AFTER_SAMPLE,
   REABORT_NO_EFFECT, RETRY_ROOT, UNINT, RUN, TWO_RUNS, CRASH, LIVE, ENDED, FREEZE, CALL409, CLOSING,
   CANCEL, TWO_CANCEL, ORDER, DEADLINE, REABORT, RETAINED, UNSTARTED, SLEEPS,
   CHAIN, RACE_SLEEP, SUSP, KILLED, BLOCKED };
@@ -931,6 +974,69 @@ EXTRA.push(
 EXTRA.push(
   ['S16b', DONE_NEXT_TURN],   // M8: a closing turn between a done and its settle
   ['S13', RECANCEL_BAD],      // the second signal makes the SDK cancel c1 again
+);
+
+// Counterexamples for a cancel at a fiber's exit (amended S15): in B-S15 the
+// root releases c1 with cause "exit" just before the executor cancels it,
+// and the root exits after that. Each edit takes away the occasion.
+const editExitRelease = (change) => edit(ISSUE55['ISSUE55_B-S15'], (h) => {
+  const release = h.attempts[1].trace
+    .find((e) => e.t === 'release' && e.op === 'c1');
+  change(release);
+});
+const releasedByRace = (release) => { release.cause = 'race'; };
+const releasedByOther = (release) => { release.fiber = 'f1'; };
+// The program gains a second fiber, f1, that does not own c1, so the release
+// comes from a declared fiber.
+const OTHER_FIBER = { id: 'f1', daemon: false, body: [ret] };
+const addOtherFiber = (h) => { h.program.fibers.push(OTHER_FIBER); };
+const releasedByDeclaredOther = edit(editExitRelease(releasedByOther),
+  addOtherFiber);
+EXTRA.push(
+  // released for a lost race: the fiber was neither interrupted nor exited
+  ['S15', editExitRelease(releasedByRace)],
+  // released at exit, but by f1, a declared fiber that did not issue c1
+  ['S15', releasedByDeclaredOther],
+);
+
+// As B-S15, but the executor cancels c1 before the root releases it at exit,
+// and the attempt ends (crashed) at that release, before any later consume
+// and before the root exits. Nothing then owes the cancel, so only the
+// permission half can reject it: the release must come before the cancel.
+const cancelBeforeExitRelease = (h) => {
+  const a = h.attempts[1];
+  const r = a.trace.findIndex((e) => e.t === 'release' && e.op === 'c1');
+  const [release, cancel] = a.trace.slice(r, r + 2);
+  a.trace = [...a.trace.slice(0, r), cancel, release];
+  a.journalOut = a.journalOut.filter((e) => e.e !== 'output');
+  a.end = { kind: 'crashed', at: a.trace.length - 1 };
+  h.outcome = null;
+};
+EXTRA.push(
+  // the executor cancels c1 before its fiber's exit releases it
+  ['S15', edit(ISSUE55['ISSUE55_B-S15'], cancelBeforeExitRelease)],
+);
+
+// RECANCEL_OK with its SDK cancel journaled live by attempt 0, on the first
+// signal (8) and with its sdkIssue; attempt 1 replays that same command but
+// its sdkIssue names the later signal (9).
+const RECANCEL_LIVE_J = RECANCEL_OK.attempts[1].journalOut.slice(0, 11);
+const issuedLive = (a) => {
+  a.journalOut = RECANCEL_LIVE_J;
+  a.trace.push(T.sdkIssue(10, 2, 8));
+  a.end.at = a.trace.length - 1;
+};
+const namesLaterSignal = (e) => {
+  if (e.t === 'sdkIssue') e.signalIdx = 9;
+};
+const replayRecancel = (h) => {
+  issuedLive(h.attempts[0]);
+  h.attempts[1].journalIn = RECANCEL_LIVE_J;
+  h.attempts[1].trace.forEach(namesLaterSignal);
+};
+EXTRA.push(
+  // a replayed SDK cancel attributed to the second signal
+  ['S13', edit(RECANCEL_OK, replayRecancel)],
 );
 
 // Accepted by one predicate: a retried run refused at the gate on the next

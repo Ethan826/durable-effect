@@ -619,8 +619,10 @@ const noSpuriousBlocked = (I) => firstFailure(
 // While frozen the executor waits for executing closures: they settle and
 // their outcomes are proposed (a `done` is the closure's own completion), and
 // the SDK may ask for a closure the wrapper
-// then holds. Nothing else happens but deadline aborts.
-const FREEZE_OK = new Set(['consume', 'abort', 'warn', 'done', 'settle', 'propose', 'wrapper']);
+// then holds. Nothing else happens but deadline aborts. An sdkIssue is the
+// SDK's own action, not the executor's, so it may come while frozen.
+const FREEZE_OK = new Set(['consume', 'abort', 'warn', 'done', 'settle',
+  'propose', 'wrapper', 'sdkIssue']);
 
 const quietWhileFrozen = (I) => firstFailure(
   I.ev.filter((e) => e.pos > I.freeze && e.pos <= I.cut), (e) => {
@@ -991,29 +993,31 @@ const callsAfterCancelAreSends = (I) => {
   });
 };
 
-// The SDK writes its cancel commands when it observes a cancel signal, so
-// each SDK cancel new in this attempt belongs to the most recent cancel
-// signal the race consumed before the command was written. It was written
-// before the first trace event that names a later journal index. A command
-// persisted from an earlier attempt was judged in the attempt that wrote it.
-// Later signals cancel nothing new: an SDK cancel that belongs to the k-th
-// signal (k >= 2) must not target a call issued before signal k - 1.
-const writtenBefore = (I, idx) => minPos(I.ev.filter((e) =>
-  (e.t === 'issue' && e.cmdIdx > idx) || (e.t === 'consume' && e.entryIdx > idx)).map((e) => e.pos));
+const isSdkCancel = (e) =>
+  e.cmd.c === 'cancelCall' && e.cmd.by === 'sdk';
+
+const targetIsCall = (I) => (e) =>
+  (I.cmdOf(e.cmd.target)?.c === 'call' ? null
+    : fail('SDK cancelled something that is not a call', e));
+
+const sdkCancelsCalls = (I) => firstFailure(
+  cmdEntries(I.att.journalOut).filter(isSdkCancel), targetIsCall(I));
+
+const firstCancelIdx = (journal) => minPos(journal
+  .filter((e) => e.e === 'cancel').map((e) => e.idx));
+
+// Each SDK command names, in its sdkIssue event, the cancel signal whose
+// observation made the SDK issue it. Only the first signal in the journal
+// may do so; replayed sdkIssue events are judged too.
+const namesFirstSignal = (first) => (e) =>
+  (e.signalIdx === first ? null
+    : fail('a later cancel signal made the SDK cancel a call',
+      { sdkIssue: e, first }));
 
 const sdkCancelsOnlyFirst = (I) => {
-  const inSet = new Set(I.att.journalIn.map((e) => e.idx));
-  const signals = I.consumes.filter((c) => c.cls.kind === 'cancel').map((c) => c.pos);
-  return firstFailure(cmdEntries(I.att.journalOut), (e) => {
-    if (e.cmd.c !== 'cancelCall' || e.cmd.by !== 'sdk') return null;
-    if (I.cmdOf(e.cmd.target)?.c !== 'call') return fail('SDK cancelled something that is not a call', e);
-    if (inSet.has(e.idx)) return null;
-    const point = writtenBefore(I, e.idx);
-    const k = signals.filter((pos) => pos < point).length;
-    const issued = I.issues.find((i) => i.cmdIdx === e.cmd.target)?.pos ?? -Infinity;
-    return k >= 2 && issued < signals[k - 2]
-      ? fail('a later cancel signal made the SDK cancel a call', { e, signal: k }) : null;
-  });
+  const first = firstCancelIdx(I.att.journalOut);
+  const sdkIssues = I.ev.filter((e) => e.t === 'sdkIssue');
+  return firstFailure(sdkIssues, namesFirstSignal(first));
 };
 
 const absorbedAfterExit = (I) => firstFailure(I.ev.filter((e) => e.pos > I.rootExit), (e) => {
@@ -1026,6 +1030,7 @@ const absorbedAfterExit = (I) => firstFailure(I.ev.filter((e) => e.pos > I.rootE
 const S13 = perAttempt((I) => checks(
   () => cancelInterruptsOnce(I),
   () => callsAfterCancelAreSends(I),
+  () => sdkCancelsCalls(I),
   () => sdkCancelsOnlyFirst(I),
   () => absorbedAfterExit(I)));
 
@@ -1155,8 +1160,15 @@ const S14d = {
 
 // ----------------------------------------------------------------- S15
 
-const overInterrupted = (I, fiber, pos) =>
+// A fiber's exit releases the calls it issued and never awaited (cause
+// "exit"); like an interruption, that is an occasion to cancel them (M15).
+const exitedBefore = (I, op, fiber, pos) => I.ev.some((e) =>
+  e.t === 'release' && e.cause === 'exit' && e.op === op
+  && e.fiber === fiber && e.pos < pos);
+
+const overInterrupted = (I, op, fiber, pos) =>
   I.interrupts.some((x) => x.fiber === fiber && x.pos < pos)
+  || exitedBefore(I, op, fiber, pos)
   || (!I.prog.daemon.get(fiber) && rootCancelPos(I) < pos)
   || I.closing <= pos;
 
@@ -1183,7 +1195,7 @@ const cancelsAreOwed = (I, comps) => firstFailure(executorCancels(I), (x) => {
   if (!['call', 'send'].includes(target?.c)) return fail('executor cancelled a non-call', x);
   if (comps.has(x.cmd.target)) return fail('executor cancelled a compensation', x);
   if (resultConsumePos(I, op) < x.pos) return fail('executor cancelled a completed call', x);
-  return overInterrupted(I, owner, x.pos) ? null
+  return overInterrupted(I, op, owner, x.pos) ? null
     : fail('executor cancelled a call of a fiber it did not interrupt', x);
 });
 
@@ -1304,7 +1316,8 @@ const frozenAfterRetrySettle = (I) => {
 // starts at the first retryable settle: no delivery follows it, and nothing
 // but lifecycle events and consumption comes between the settle and the
 // freeze. A freeze needs a retryable settle before it.
-const FREEZE_PREFIX_OK = new Set(['done', 'settle', 'propose', 'wrapper', 'consume', 'warn']);
+const FREEZE_PREFIX_OK = new Set(['done', 'settle', 'propose', 'wrapper',
+  'consume', 'warn', 'sdkIssue']);
 const freezeAtFirstRetrySettle = (I) => {
   const s = firstRetrySettle(I);
   const hasLifecycle = I.ev.some((e) => e.t === 'settle');
