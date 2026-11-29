@@ -88,6 +88,28 @@ stops `tier.mjs` with an error and exit 1, before the report; with
   shard;
 - for the merge, records with different caps, or a last line cut short.
 
+## Running the tier on GitHub
+
+`.github/workflows/tier.yml` runs the sharded tier on GitHub's free
+runners. To start it, open the Actions tab, choose the Tier workflow
+and press "Run workflow". The inputs are `ref` (the branch, tag or
+commit to check, default `dossier-fuel`), `fibers`, `statements` and
+`ops` (default 2, 3 and 3), `tier` (`main` or `clock`), `shards` (1 to
+256, default 120), `workers` per shard (default 4) and `cap` (default
+2000000). Each shard runs `tier.mjs --shard k/n --out records.jsonl`.
+If a shard fails or times out and you rerun it, it resumes from the
+records it saved, as long as that cache entry is still there; if not,
+it starts over. The report appears in the summary of the run's merge
+job. If the tier passes, the full report is also uploaded as the
+artifact `tier-report-<tree>-<fibers>-<statements>-<ops>-<tier>-<cap>`,
+where `<tree>` is the git tree hash of this directory. If not, it is
+uploaded as `tier-report-failed-<run id>`. When a manual run's code and
+inputs already have a passing report that has not expired, the run
+checks nothing and links to that report instead. Pull requests never
+reuse a report this way. A pull request that changes this directory runs
+the self-checks and the tier at 1 fiber, 2 statements and 1 operation
+in 3 shards.
+
 ## Tools (`tools/`, run from this directory)
 
 - `judge-witnesses.mjs`: judges every mutant's witness; the base must pass and the mutant fail.

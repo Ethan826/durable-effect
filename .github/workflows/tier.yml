@@ -1,0 +1,573 @@
+# The step 7 tier of verification/rev6-check (issues #48 and #50) on
+# GitHub-hosted runners. A pull request that touches the checker runs its
+# self-checks and the 1-2-1 tier in 3 shards; a manual run ("Run
+# workflow") runs the sharded tier at its inputs. See "Running the tier
+# on GitHub" in verification/rev6-check/README.md.
+#
+# Inputs reach a shell only through env:, never through ${{ }} inside a
+# run: script. The plan job validates them before any shard starts.
+name: Tier
+
+on:
+  pull_request:
+    paths:
+      - "verification/rev6-check/**"
+      - ".github/workflows/tier.yml"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to check out"
+        type: string
+        default: dossier-fuel
+      fibers:
+        description: "Fibers (a positive integer)"
+        type: string
+        default: "2"
+      statements:
+        description: "Statements (a positive integer)"
+        type: string
+        default: "3"
+      ops:
+        description: "Operations (a non-negative integer)"
+        type: string
+        default: "3"
+      tier:
+        description: "Tier"
+        type: choice
+        options:
+          - main
+          - clock
+        default: main
+      shards:
+        description: "Shards, one job each (1 to 256)"
+        type: string
+        default: "120"
+      workers:
+        description: "Worker threads per shard (a positive integer)"
+        type: string
+        default: "4"
+      cap:
+        description: "Node cap per program (a positive integer)"
+        type: string
+        default: "2000000"
+
+# A pull request's newer push replaces its running check. A manual run is
+# never cancelled by another; GitHub keeps at most one pending run per
+# group and replaces an older pending one. Manual runs are grouped by ref
+# and tier only, so two runs that differ just in how a number is written
+# (2 and 02) still queue one behind the other, and the second finds the
+# first's report.
+concurrency:
+  group: >-
+    ${{ github.event_name == 'pull_request'
+    && format('tier-pr-{0}', github.event.pull_request.number)
+    || format('tier-{0}-{1}', inputs.ref, inputs.tier) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  actions: read
+
+# Without an explicit shell, run: steps use bash -e, without pipefail.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      matrix: ${{ steps.decide.outputs.matrix }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      tree: ${{ steps.resolve.outputs.tree }}
+      report: ${{ steps.resolve.outputs.report }}
+      # tier-rec-<tree>-<f>-<s>-<o>-<tier>-<cap>, the cache keys' stem.
+      records: ${{ steps.resolve.outputs.records }}
+      fibers: ${{ steps.params.outputs.fibers }}
+      statements: ${{ steps.params.outputs.statements }}
+      ops: ${{ steps.params.outputs.ops }}
+      tier: ${{ steps.params.outputs.tier }}
+      shards: ${{ steps.params.outputs.shards }}
+      workers: ${{ steps.params.outputs.workers }}
+      cap: ${{ steps.params.outputs.cap }}
+    steps:
+      # Actions minutes and storage are free only for public repositories.
+      - name: Refuse to run in a private repository
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$PRIVATE" != "false" ]; then
+            echo "::error::The repository is private (or its visibility" \
+              "is unknown: '$PRIVATE'); this workflow runs only where" \
+              "Actions are free."
+            exit 1
+          fi
+
+      # A pull request runs the fixed small tier; a manual run its inputs.
+      - name: Validate the parameters
+        id: params
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_FIBERS: ${{ inputs.fibers }}
+          IN_STATEMENTS: ${{ inputs.statements }}
+          IN_OPS: ${{ inputs.ops }}
+          IN_TIER: ${{ inputs.tier }}
+          IN_SHARDS: ${{ inputs.shards }}
+          IN_WORKERS: ${{ inputs.workers }}
+          IN_CAP: ${{ inputs.cap }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            fibers=1 statements=2 ops=1 tier=main
+            shards=3 workers=2 cap=2000000
+          else
+            fibers=$IN_FIBERS statements=$IN_STATEMENTS ops=$IN_OPS
+            tier=$IN_TIER shards=$IN_SHARDS workers=$IN_WORKERS
+            cap=$IN_CAP
+          fi
+          # Decimal integers, leading zeros allowed but stripped, so that
+          # 007 and 7 give one report name. Each value must be a safe
+          # integer in Node: at most 2^53 - 1.
+          max=9007199254740991
+          bad=0
+          # Sets variable $1 to its value without leading zeros, if that
+          # value is a decimal integer from $2 to $3.
+          number() {
+            local raw=${!1} v
+            v=""
+            if [[ $raw =~ ^[0-9]+$ ]]; then
+              v=${raw#"${raw%%[!0]*}"}
+              v=${v:-0}
+            fi
+            # Same-length decimal strings compare as numbers do.
+            if [ -z "$v" ] || [ "${#v}" -gt "${#max}" ] \
+              || { [ "${#v}" -eq "${#max}" ] && [[ $v > $max ]]; } \
+              || [ "$v" -lt "$2" ] || [ "$v" -gt "$3" ]; then
+              echo "::error::$1 must be an integer from $2 to $3, not '$raw'"
+              bad=1
+              return 0
+            fi
+            printf -v "$1" '%s' "$v"
+          }
+          number fibers 1 "$max"
+          number statements 1 "$max"
+          number ops 0 "$max"
+          number workers 1 "$max"
+          number cap 1 "$max"
+          number shards 1 256
+          if ! [[ $tier =~ ^(main|clock)$ ]]; then
+            echo "::error::tier must be main or clock, not '$tier'"
+            bad=1
+          fi
+          if [ "$bad" != 0 ]; then exit 1; fi
+          {
+            echo "fibers=$fibers"
+            echo "statements=$statements"
+            echo "ops=$ops"
+            echo "tier=$tier"
+            echo "shards=$shards"
+            echo "workers=$workers"
+            echo "cap=$cap"
+          } >> "$GITHUB_OUTPUT"
+
+      # On a pull request inputs.ref is empty: the PR's merge commit.
+      - name: Check out the requested ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Resolve the commit and the checker's tree
+        id: resolve
+        env:
+          EVENT: ${{ github.event_name }}
+          FIBERS: ${{ steps.params.outputs.fibers }}
+          STATEMENTS: ${{ steps.params.outputs.statements }}
+          OPS: ${{ steps.params.outputs.ops }}
+          TIER: ${{ steps.params.outputs.tier }}
+          CAP: ${{ steps.params.outputs.cap }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          kind=$(git cat-file -t HEAD:verification/rev6-check 2>/dev/null \
+            || true)
+          # Only a pull request may lack the checker (the one that adds
+          # this file to main); a manual run asked for a tier to check.
+          if [ "$kind" != "tree" ] && [ "$EVENT" != "pull_request" ]; then
+            echo "::error::Commit $sha has no verification/rev6-check" \
+              "directory, so there is no tier to run. Check the ref input."
+            exit 1
+          fi
+          if [ "$kind" != "tree" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tree=$(git rev-parse HEAD:verification/rev6-check)
+          run="$tree-$FIBERS-$STATEMENTS-$OPS-$TIER-$CAP"
+          {
+            echo "found=true"
+            echo "tree=$tree"
+            echo "report=tier-report-$run"
+            echo "records=tier-rec-$run"
+          } >> "$GITHUB_OUTPUT"
+
+      # Only a passing report is uploaded under this name (the merge job),
+      # so one that has not expired means this code already passed at
+      # these bounds. Runs from forks are ignored: a fork's pull request
+      # runs its own copy of this file, which could upload anything.
+      - name: Look for a passing report from an earlier run
+        id: lookup
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          && steps.resolve.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ steps.resolve.outputs.report }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          workflow=$(gh api "$api/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+          gh api --paginate "$api/artifacts?name=$REPORT&per_page=100" \
+            --jq '.artifacts[]
+              | select(.expired == false
+                and .workflow_run.id != null
+                and .workflow_run.head_repository_id != null
+                and .workflow_run.head_repository_id
+                  == .workflow_run.repository_id)
+              | "\(.id) \(.workflow_run.id)"' > "$RUNNER_TEMP/found.txt"
+          url=""
+          err="$RUNNER_TEMP/lookup.err"
+          while read -r id run; do
+            if [ "$run" = "$GITHUB_RUN_ID" ]; then continue; fi
+            # A run deleted since (HTTP 404) holds no usable report. Any
+            # other failure stops the plan: a rate limit or an outage
+            # must not start the whole tier again.
+            code=0
+            theirs=$(gh api "$api/runs/$run" --jq .workflow_id \
+              </dev/null 2>"$err") || code=$?
+            if [ "$code" != 0 ]; then
+              if grep -q '(HTTP 404)' "$err"; then continue; fi
+              cat "$err" >&2
+              echo "::error::Could not look up run $run (gh exited $code)."
+              exit 1
+            fi
+            if [ "$theirs" = "$workflow" ]; then
+              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+              url="$url/artifacts/$id"
+              break
+            fi
+          done < "$RUNNER_TEMP/found.txt"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      # The matrix is valid JSON even when nothing runs, so fromJSON in
+      # the shard job never sees an empty string.
+      - name: Decide whether to run
+        id: decide
+        env:
+          FOUND: ${{ steps.resolve.outputs.found }}
+          URL: ${{ steps.lookup.outputs.url }}
+          SHA: ${{ steps.resolve.outputs.sha }}
+          TREE: ${{ steps.resolve.outputs.tree }}
+          REPORT: ${{ steps.resolve.outputs.report }}
+          SHARDS: ${{ steps.params.outputs.shards }}
+          WORKERS: ${{ steps.params.outputs.workers }}
+        run: |
+          if [ "$FOUND" != "true" ]; then
+            {
+              echo "## Nothing to check"
+              echo
+              echo "Commit \`$SHA\` has no \`verification/rev6-check\`"
+              echo "directory, so every later job is skipped."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "matrix=[0]" >> "$GITHUB_OUTPUT"
+          elif [ -n "$URL" ]; then
+            {
+              echo "## Already passed"
+              echo
+              echo "An earlier run uploaded \`$REPORT\`, so this run"
+              echo "checks nothing. The report: $URL"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "matrix=[0]" >> "$GITHUB_OUTPUT"
+          else
+            matrix=$(jq -cn --argjson n "$SHARDS" '[range($n)]')
+            {
+              echo "## Plan"
+              echo
+              echo "- commit \`$SHA\`"
+              echo "- checker tree \`$TREE\`"
+              echo "- report \`$REPORT\`"
+              echo "- $SHARDS shards, $WORKERS workers each"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          fi
+
+  selfcheck:
+    needs: plan
+    if: >-
+      github.event_name == 'pull_request'
+      && needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: verification/rev6-check
+    steps:
+      - name: Check out the planned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      - name: Predicates
+        run: node predicates.test.mjs
+      - name: Monitors
+        run: node monitors.test.mjs
+      - name: Merged search
+        run: node merged.test.mjs
+      - name: Shards and record files
+        run: node tier.test.mjs
+      - name: State keys
+        run: node statekey.check.mjs
+      - name: SDK issues
+        run: node sdkissue.check.mjs
+      - name: Ticks at 1 1 1
+        run: node tick.check.mjs 1 1 1
+      - name: Merging hides no failure
+        env:
+          FREEZE: "1"
+        run: node merged.check.mjs 4 150000
+
+  shard:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        k: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      # Every run parameter and the code's tree are in the key, so a
+      # restored file always belongs to this shard of this tier. The run
+      # id and attempt make each attempt's save a new entry; the restore
+      # prefix finds the latest one.
+      REC_PREFIX: >-
+        ${{ needs.plan.outputs.records }}-${{ matrix.k }}-of-${{
+        needs.plan.outputs.shards }}-
+      REC_FILE: verification/rev6-check/records.jsonl
+    steps:
+      - name: Check out the planned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      # Uploaded with the records, so the merge can refuse records that
+      # other code made (a full rerun whose ref has moved since).
+      - name: Note the checker's tree
+        env:
+          TREE: ${{ needs.plan.outputs.tree }}
+        run: printf '%s\n' "$TREE" > verification/rev6-check/tree.txt
+      - name: Restore the shard's records
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.REC_FILE }}
+          key: ${{ env.REC_PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.REC_PREFIX }}
+
+      # A failing or capped program is judged by the merge, so exit 1
+      # passes when the report ends TIER FAILS. A crash also exits 1 but
+      # prints no report; exit 2, a signal or a timeout fail the step.
+      - name: Run the shard
+        timeout-minutes: 330
+        working-directory: verification/rev6-check
+        env:
+          FIBERS: ${{ needs.plan.outputs.fibers }}
+          STATEMENTS: ${{ needs.plan.outputs.statements }}
+          OPS: ${{ needs.plan.outputs.ops }}
+          WORKERS: ${{ needs.plan.outputs.workers }}
+          CAP: ${{ needs.plan.outputs.cap }}
+          TIER: ${{ needs.plan.outputs.tier }}
+          K: ${{ matrix.k }}
+          N: ${{ needs.plan.outputs.shards }}
+        run: |
+          out="$RUNNER_TEMP/tier.out"
+          code=0
+          node tier.mjs "$FIBERS" "$STATEMENTS" "$OPS" "$WORKERS" "$CAP" \
+            "$TIER" --shard "$K/$N" --out records.jsonl > "$out" || code=$?
+          cat "$out"
+          last=$(tail -n 1 "$out")
+          if [ "$code" = 0 ]; then exit 0; fi
+          if [ "$code" = 1 ] && [ "$last" = "TIER FAILS" ]; then
+            echo "::notice::This shard has a failure or a capped program;" \
+              "the merge judges it."
+            exit 0
+          fi
+          echo "::error::tier.mjs exited $code without a TIER FAILS report"
+          exit 1
+
+      - name: Save the shard's records
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.REC_FILE }}
+          key: ${{ env.REC_PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
+      # Both files share a directory, so the artifact holds records.jsonl
+      # and tree.txt at its top level.
+      - name: Upload the shard's records
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tier-rec-${{ matrix.k }}
+          path: |
+            ${{ env.REC_FILE }}
+            verification/rev6-check/tree.txt
+          overwrite: true
+          retention-days: 14
+          if-no-files-found: warn
+
+  merge:
+    needs: [plan, shard]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success'
+      && needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the planned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      # Without merge-multiple, each artifact gets its own directory,
+      # except that a single match may be extracted straight into the
+      # path; the merge step takes both layouts. A failed download is
+      # judged by the merge step, which then merges nothing.
+      - name: Download every shard's records
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tier-rec-*
+          path: ${{ runner.temp }}/shards
+
+      # The step itself never fails, so the uploads below always run;
+      # the last step fails the job unless the report passed.
+      - name: Merge the shards
+        id: report
+        env:
+          DOWNLOAD: ${{ steps.download.outcome }}
+          TREE: ${{ needs.plan.outputs.tree }}
+          FIBERS: ${{ needs.plan.outputs.fibers }}
+          STATEMENTS: ${{ needs.plan.outputs.statements }}
+          OPS: ${{ needs.plan.outputs.ops }}
+          TIER: ${{ needs.plan.outputs.tier }}
+        run: |
+          report="$RUNNER_TEMP/report.txt"
+          merge="$GITHUB_WORKSPACE/verification/rev6-check/tier-merge.mjs"
+          mkdir -p "$RUNNER_TEMP/shards"
+          cd "$RUNNER_TEMP/shards"
+          # Adds $1/records.jsonl to the merge if $1/tree.txt names the
+          # tree plan resolved; otherwise notes artifact $2 as stale.
+          files=() stale=()
+          take() {
+            local tree=""
+            if [ -f "$1/tree.txt" ]; then tree=$(cat "$1/tree.txt"); fi
+            if [ "$tree" != "$TREE" ]; then
+              stale+=("Artifact $2 holds tree '${tree:-none}', not $TREE.")
+            elif [ -f "$1/records.jsonl" ]; then
+              files+=("$1/records.jsonl")
+            fi
+          }
+          # A shard without a records file is left out, and the merge
+          # reports its programs missing.
+          shopt -s nullglob
+          if [ -e tree.txt ] || [ -e records.jsonl ]; then
+            take . "(the only one downloaded)"
+          fi
+          for dir in */; do take "${dir%/}" "${dir%/}"; done
+          code=0 note=""
+          if [ "$DOWNLOAD" != "success" ]; then
+            echo "The shard records could not be downloaded (outcome:" \
+              "$DOWNLOAD), so nothing was merged." > "$report"
+            note="The download step failed; its error is in the log."
+            code=failed
+          elif [ "${#stale[@]}" != 0 ]; then
+            printf '%s\n' "${stale[@]}" \
+              "Records of other code, so nothing was merged." > "$report"
+            code=failed
+          else
+            # stderr too, so a malformed record's reason is in the report.
+            node "$merge" --bounds "$FIBERS" "$STATEMENTS" "$OPS" \
+              --tier "$TIER" "${files[@]}" 2>&1 | tee "$report" || code=$?
+            if [ "$code" != 0 ] && [ "$code" != 1 ]; then
+              note="tier-merge.mjs exited $code; its error is above."
+            fi
+          fi
+          last=$(tail -n 1 "$report")
+          # The step summary takes at most 1 MiB per step.
+          limit=$((900 * 1024))
+          size=$(wc -c < "$report")
+          {
+            echo "## Tier report"
+            echo
+            echo '```'
+            head -c "$limit" "$report"
+            echo
+            echo '```'
+            if [ "$size" -gt "$limit" ]; then
+              echo
+              echo "Truncated: the first 900 KiB of $size bytes. The"
+              echo "full report is in this run's report artifact."
+            fi
+            if [ -n "$note" ]; then
+              echo
+              echo "$note"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" = 0 ] && [ "$last" = "TIER PASSES" ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload the passing report
+        if: steps.report.outputs.passed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.plan.outputs.report }}
+          path: ${{ runner.temp }}/report.txt
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+      - name: Upload the failed report
+        if: ${{ !cancelled() && steps.report.outputs.passed != 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tier-report-failed-${{ github.run_id }}
+          path: ${{ runner.temp }}/report.txt
+          overwrite: true
+          retention-days: 90
+          if-no-files-found: error
+      - name: Fail unless the tier passes
+        if: ${{ !cancelled() && steps.report.outputs.passed != 'true' }}
+        run: |
+          echo "::error::The tier does not pass; see the report."
+          exit 1
