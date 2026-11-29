@@ -99,7 +99,8 @@ Event =
   | { t: "sdkIssue",  cmdIdx, cmd, signalIdx }          // the SDK issued this command itself (cmd as in
                                                         // Entry; today only cancelCall, by "sdk");
                                                         // signalIdx: the journal index of the cancel
-                                                        // entry whose observation made the SDK issue it
+                                                        // entry whose observation made the SDK issue it;
+                                                        // emitted live and on replay, as "issue" is
   | { t: "consume",   entryIdx, entry }                 // the race consumed this journal entry (its content)
   | { t: "sample",    cmdIdx, reading, trueTime }       // a sample applied; trueTime is the environment's
   | { t: "deliver",   fiber, op, value }                // a result reached a fiber
