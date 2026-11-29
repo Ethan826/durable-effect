@@ -18,9 +18,14 @@ The three parts import nothing from one another.
 - `predicates.mjs`: one predicate per statement over a whole history; `monitors.mjs`: the same
   claims as online folds over the event stream. Written by a second author who never read the
   model. `HISTORY.md` fixes the history and stream format between the two.
-- `merged.mjs`: exhaustive search that merges a node when its model key and every monitor state
-  match one already explored. `tier.mjs` runs it over every program within bounds on worker
-  threads. `check.mjs` is the first, unmerged gate and is superseded by `tier.mjs`.
+- `merged.mjs`: exhaustive search that merges an interior node when its
+  model key and every monitor state (without the indexed program `P`,
+  fixed for the whole search) match one already explored. Leaves are not
+  merged: each arrival at a leaf is judged and counted, so `nodes` counts
+  interior nodes and `leaves` counts leaf arrivals. The node cap counts
+  interior nodes explored. `tier.mjs` runs it over every program within
+  bounds on worker threads. `check.mjs` is the first, unmerged gate and is
+  superseded by `tier.mjs`.
 
 ## Tools (`tools/`, run from this directory)
 
@@ -40,9 +45,20 @@ The three parts import nothing from one another.
 | Monitors agree with predicates | `node monitors.test.mjs` | blind S7, P2 and S12 monitors must disagree |
 | Equal state keys have identical futures | `node statekey.check.mjs` | `... broken` drops true time and must fail |
 | Clock readings and ticks change nothing else | `node slice.check.mjs readings` / `ticks` | `readings-control` and `ticks-control` must fail |
-| Merging hides nothing | `FREEZE=1 node merged.check.mjs 4 150000` | `UNSOUND_KEY=1 ...` must exit 1 |
+| Search counts, cap and key | `node merged.test.mjs` | failed on old search |
+| Merging hides no failure | `FREEZE=1 node merged.check.mjs 4 150000` | below |
+| Merging adds no boundary tag | `FREEZE=1 node merged.check.mjs 4 150000` | `FREEZE=1 SPURIOUS_TAG=1 node merged.check.mjs 4 150000` must exit 1 |
 | Every mutant differs from the base model | `witnesses.mjs` (`replayWitness`) | each witness differs by construction |
 | Verdicts | `node tick.check.mjs 2 2 2` | `node tick.check.mjs control 1 2 1` |
+
+`merged.check.mjs` also compares boundary coverage: the tags reached over
+every leaf of the unmerged search against those over every leaf arrival of
+the merged one. A tag only the merged search reports fails the check. A
+tag only the unmerged search reaches is a known gap, counted and printed
+in one summary line: merging an interior node explores only one past's
+continuation. Its controls must exit 1: `UNSOUND_KEY=1` merges on the
+monitor states alone, ignoring the model state, and `SPURIOUS_TAG=1` adds
+a made-up tag to the first compared pair's merged coverage.
 
 ## Reductions in force, each with its justification
 
@@ -111,7 +127,12 @@ The three parts import nothing from one another.
   Run 3 (2026-11-26), with ticks kept for programs that have a sleep and a clock read
   (`ticks.mjs`), passes with the same node count: at these bounds ticks change no tree of
   those 8 programs.
-- `merged.check.mjs`: 92 (program, model) pairs, 23 with failures, 0 different; 12 pairs over
-  the unmerged cap were skipped. The unsound control finds 4 differences and exits 1.
+- `merged.check.mjs`: 92 (program, model) pairs, 23 with failures, 0
+  different; 12 pairs over the unmerged cap were skipped. No pair has a
+  boundary tag that only one search reaches. The unsound control (monitor
+  states alone) finds 3 differences and exits 1: S4 under
+  `deadlineByLocalSettle`, and S8.P5 under `rev5Credit` and
+  `deliveryAnchor` on `[sleep s1 2ms, sleep s2 2ms, await s1, await s2,
+  clock]`. `SPURIOUS_TAG=1` reports its tag and exits 1.
 
 The 3-statement tier (39,619 programs) has not run yet; its cost is being estimated.

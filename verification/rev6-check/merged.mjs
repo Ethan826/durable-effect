@@ -4,7 +4,12 @@
 // and the same monitor states have the same future and the same verdicts,
 // because each monitor's verdict depends only on its state and the items
 // still to come (monitors.mjs, checked against predicates.mjs by
-// monitors.test.mjs). So a node already explored is skipped.
+// monitors.test.mjs). So an interior node already explored is skipped.
+//
+// Leaves (nodes with no choices) are never keyed or merged: every leaf
+// arrival is judged, passed to onLeaf and counted. A path merged at an
+// interior node is not followed to its leaves, so only one past's
+// continuation is explored; merged.check.mjs measures what that hides.
 //
 // Pair predicates (S1 to S3 and S10 across two histories) compare whole
 // histories and cannot be merged; they run in the sampled tier.
@@ -19,7 +24,8 @@ const digest = (text) => createHash("sha256").update(text).digest("base64");
 // corrupting it (the monitors use copy-on-write).
 const freezing = process.env.FREEZE === "1";
 const deepFreeze = (value) => {
-  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;
+  if (value === null || typeof value !== "object") return value;
+  if (Object.isFrozen(value)) return value;
   for (const key of Object.keys(value)) deepFreeze(value[key]);
   return Object.freeze(value);
 };
@@ -34,11 +40,16 @@ const feed = (states, items, from) => {
   return next;
 };
 
-// UNSOUND_KEY=1 is a control for merged.check.mjs: it merges on the model
-// state alone, ignoring the monitors, which can hide failures.
+// Every monitor state holds P, the indexed program, which is the same
+// for the whole search; the key leaves it out.
+const keyPart = (m) => ({ a: m.a, x: m.x, verdict: m.verdict });
+const monitorKey = (states) => JSON.stringify(states.map(keyPart));
+
+// UNSOUND_KEY=1 is a control for merged.check.mjs: it merges on the
+// monitor states alone, ignoring the model state, which can hide failures.
 const unsound = process.env.UNSOUND_KEY === "1";
-const nodeKey = (state, states) => unsound ? digest(model.stateKey(state))
-  : digest(model.stateKey(state) + "\u0000" + JSON.stringify(states));
+const nodeKey = (state, states) => unsound ? digest(monitorKey(states))
+  : digest(model.stateKey(state) + "\u0000" + monitorKey(states));
 
 const verdicts = (states) => states
   .map((m, k) => [monitors[k].id, monitors[k].verdict(m)])
@@ -51,43 +62,63 @@ const pathOf = (link) => {
   return labels.reverse();
 };
 
-/**
- * Explores one program exhaustively under `options` (model options, e.g.
- * { mutant, limits }). Returns counts, the first witness per failing
- * monitor, and whether `cap` nodes were reached first. `onLeaf(state)` is
- * called for each terminal state explored (each still carries its history).
- */
-export const explore = (program, options = {}, cap = Infinity, onLeaf = null) => {
-  const seen = new Set();
-  const failures = new Map();
-  let nodes = 0;
-  let leaves = 0;
+// Records a leaf's failing verdicts, keeping the first witness per id.
+const judgeLeaf = (failures, states, link) => {
+  for (const [id, verdict] of verdicts(states)) {
+    if (!failures.has(id)) failures.set(id, { verdict, path: pathOf(link) });
+  }
+};
+
+// The child of an interior node under one choice, with its monitor states.
+const childAt = ({ state, states, fed, link }, choice) => {
+  const child = model.step(state, choice);
+  const items = model.streamOf(child);
+  return { state: child, states: feed(states, items, fed),
+    fed: items.length, link: { choice, prev: link } };
+};
+
+// The children of an interior node, one per choice.
+const childrenOf = (node, next) =>
+  next.map((choice) => childAt(node, choice));
+
+const rootOf = (program, options) => {
   const start = model.initial(program, options);
   const items = model.streamOf(start);
-  const stack = [{ state: start, states: feed(monitors.map((m) => settle(m.init())), items, 0),
-    fed: items.length, link: null }];
+  const fresh = monitors.map((m) => settle(m.init()));
+  return { state: start, states: feed(fresh, items, 0),
+    fed: items.length, link: null };
+};
+
+/**
+ * Explores one program exhaustively under `options` (model options, e.g.
+ * { mutant, limits }). Returns `nodes` (interior nodes explored), `leaves`
+ * (leaf arrivals), the first witness per failing monitor, and whether a
+ * new interior node was due after `cap` had been explored. `onLeaf(state)`
+ * is called at every leaf arrival (each state still carries its history).
+ */
+export const explore = (program, options = {}, cap = Infinity,
+  onLeaf = null) => {
+  const seen = new Set();
+  const failures = new Map();
+  const stack = [rootOf(program, options)];
+  let nodes = 0;
+  let leaves = 0;
   while (stack.length > 0) {
-    if (nodes >= cap) return { nodes, leaves, failures, capped: true };
-    const { state, states, fed, link } = stack.pop();
-    const key = nodeKey(state, states);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    nodes += 1;
-    const next = model.choices(state);
+    const node = stack.pop();
+    const next = model.choices(node.state);
     if (next.length === 0) {
       leaves += 1;
-      if (onLeaf !== null) onLeaf(state);
-      for (const [id, verdict] of verdicts(states)) {
-        if (!failures.has(id)) failures.set(id, { verdict, path: pathOf(link) });
-      }
+      if (onLeaf !== null) onLeaf(node.state);
+      judgeLeaf(failures, node.states, node.link);
       continue;
     }
-    for (const choice of next) {
-      const child = model.step(state, choice);
-      const childItems = model.streamOf(child);
-      stack.push({ state: child, states: feed(states, childItems, fed),
-        fed: childItems.length, link: { choice, prev: link } });
-    }
+    const key = nodeKey(node.state, node.states);
+    if (seen.has(key)) continue;
+    if (nodes >= cap) return { nodes, leaves, failures, capped: true };
+    seen.add(key);
+    nodes += 1;
+    // One push per child: spreading 150,000 choices overflows the call.
+    for (const child of childrenOf(node, next)) stack.push(child);
   }
   return { nodes, leaves, failures, capped: false };
 };
