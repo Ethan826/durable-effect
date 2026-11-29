@@ -96,6 +96,10 @@ Entries are numbered in journal order. A retryable failure is never an entry.
 ```
 Event =
   | { t: "issue",     fiber, cmdIdx, cmd }              // the executor issued this command (cmd as in Entry)
+  | { t: "sdkIssue",  cmdIdx, cmd, signalIdx }          // the SDK issued this command itself (cmd as in
+                                                        // Entry; today only cancelCall, by "sdk");
+                                                        // signalIdx: the journal index of the cancel
+                                                        // entry whose observation made the SDK issue it
   | { t: "consume",   entryIdx, entry }                 // the race consumed this journal entry (its content)
   | { t: "sample",    cmdIdx, reading, trueTime }       // a sample applied; trueTime is the environment's
   | { t: "deliver",   fiber, op, value }                // a result reached a fiber
