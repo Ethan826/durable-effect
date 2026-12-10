@@ -1,8 +1,10 @@
 # The step 7 tier of verification/rev6-check (issues #48 and #50) on
 # GitHub-hosted runners. A pull request that touches the checker runs its
 # self-checks and the 1-2-1 tier in 3 shards; a manual run ("Run
-# workflow") runs the sharded tier at its inputs. See "Running the tier
-# on GitHub" in verification/rev6-check/README.md.
+# workflow") runs the sharded tier at its inputs. Each shard runs under a
+# time budget, then up to two resume passes (resume-1, resume-2) carry on
+# from its saved records. See "Running the tier on GitHub" in
+# verification/rev6-check/README.md.
 #
 # Inputs reach a shell only through env:, never through ${{ }} inside a
 # run: script. The plan job validates them before any shard starts.
@@ -50,6 +52,10 @@ on:
         description: "Node cap per program (a positive integer)"
         type: string
         default: "2000000"
+      budget:
+        description: "Minutes each pass of a shard runs before it stops (1 to 320)"
+        type: string
+        default: "300"
 
 # A pull request's newer push replaces its running check. A manual run is
 # never cancelled by another; GitHub keeps at most one pending run per
@@ -92,6 +98,7 @@ jobs:
       shards: ${{ steps.params.outputs.shards }}
       workers: ${{ steps.params.outputs.workers }}
       cap: ${{ steps.params.outputs.cap }}
+      budget: ${{ steps.params.outputs.budget }}
     steps:
       # Actions minutes and storage are free only for public repositories.
       - name: Refuse to run in a private repository
@@ -117,14 +124,15 @@ jobs:
           IN_SHARDS: ${{ inputs.shards }}
           IN_WORKERS: ${{ inputs.workers }}
           IN_CAP: ${{ inputs.cap }}
+          IN_BUDGET: ${{ inputs.budget }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             fibers=1 statements=2 ops=1 tier=main
-            shards=3 workers=2 cap=2000000
+            shards=3 workers=2 cap=2000000 budget=300
           else
             fibers=$IN_FIBERS statements=$IN_STATEMENTS ops=$IN_OPS
             tier=$IN_TIER shards=$IN_SHARDS workers=$IN_WORKERS
-            cap=$IN_CAP
+            cap=$IN_CAP budget=$IN_BUDGET
           fi
           # Decimal integers, leading zeros allowed but stripped, so that
           # 007 and 7 give one report name. Each value must be a safe
@@ -156,6 +164,9 @@ jobs:
           number workers 1 "$max"
           number cap 1 "$max"
           number shards 1 256
+          # Minutes. The shard step's limit is 330 minutes, so 320 leaves
+          # 10 for stopping, saving and uploading the records.
+          number budget 1 320
           if ! [[ $tier =~ ^(main|clock)$ ]]; then
             echo "::error::tier must be main or clock, not '$tier'"
             bad=1
@@ -169,6 +180,7 @@ jobs:
             echo "shards=$shards"
             echo "workers=$workers"
             echo "cap=$cap"
+            echo "budget=$budget"
           } >> "$GITHUB_OUTPUT"
 
       # On a pull request inputs.ref is empty: the PR's merge commit.
@@ -211,6 +223,42 @@ jobs:
             echo "report=tier-report-$run"
             echo "records=tier-rec-$run"
           } >> "$GITHUB_OUTPUT"
+
+      # The shards run tier.mjs with --budget, which a commit from before
+      # issue #57 does not accept, so a manual run of one stops here.
+      - name: Set up Node
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          && steps.resolve.outputs.found == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      # With no record file and a budget of 0, a checker that has the
+      # budget stops at once with exit 3; an older one prints its usage
+      # and exits 2.
+      - name: Check that the checker takes a time budget
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          && steps.resolve.outputs.found == 'true'
+        working-directory: verification/rev6-check
+        env:
+          SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          out="$RUNNER_TEMP/probe.out"
+          code=0
+          node tier.mjs 1 1 1 1 2000000 main --budget 0 > "$out" 2>&1 \
+            || code=$?
+          if [ "$code" = 3 ]; then exit 0; fi
+          if [ "$code" = 2 ] && head -n 1 "$out" | grep -q '^usage: '; then
+            echo "::error::Commit $SHA has a tier.mjs from before the time" \
+              "budget (it rejects --budget). Manual runs of such commits" \
+              "are no longer supported."
+            exit 1
+          fi
+          cat "$out"
+          echo "::error::The budget probe exited $code; its output is above."
+          exit 1
 
       # Only a passing report is uploaded under this name (the merge job),
       # so one that has not expired means this code already passed at
@@ -271,6 +319,7 @@ jobs:
           REPORT: ${{ steps.resolve.outputs.report }}
           SHARDS: ${{ steps.params.outputs.shards }}
           WORKERS: ${{ steps.params.outputs.workers }}
+          BUDGET: ${{ steps.params.outputs.budget }}
         run: |
           if [ "$FOUND" != "true" ]; then
             {
@@ -299,6 +348,7 @@ jobs:
               echo "- checker tree \`$TREE\`"
               echo "- report \`$REPORT\`"
               echo "- $SHARDS shards, $WORKERS workers each"
+              echo "- a budget of $BUDGET minutes per pass, up to 3 passes"
             } >> "$GITHUB_STEP_SUMMARY"
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -333,6 +383,8 @@ jobs:
         run: node merged.test.mjs
       - name: Shards and record files
         run: node tier.test.mjs
+      - name: Time budget
+        run: node budget.test.mjs
       - name: State keys
         run: node statekey.check.mjs
       - name: SDK issues
@@ -344,26 +396,33 @@ jobs:
           FREEZE: "1"
         run: node merged.check.mjs 4 150000
 
+  # The first of three passes over the shards. resume-1 and resume-2 run
+  # the same steps (the YAML anchors below), each after the pass before,
+  # and resume every shard from its newest saved records. A shard that is
+  # already complete restores its records, runs nothing and passes.
   shard:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 350
-    strategy:
+    strategy: &shards
       fail-fast: false
       max-parallel: 20
       matrix:
         k: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    # Every run parameter and the code's tree are in the key, so a
+    # restored file always belongs to this shard of this tier. The run id,
+    # attempt and pass make each save a new entry, since a cache entry
+    # cannot be overwritten; the restore prefix finds the newest. Each job
+    # writes its env out in full, because PASS differs and a job-level env
+    # cannot read github.job, which is set only inside steps.
     env:
-      # Every run parameter and the code's tree are in the key, so a
-      # restored file always belongs to this shard of this tier. The run
-      # id and attempt make each attempt's save a new entry; the restore
-      # prefix finds the latest one.
       REC_PREFIX: >-
         ${{ needs.plan.outputs.records }}-${{ matrix.k }}-of-${{
         needs.plan.outputs.shards }}-
       REC_FILE: verification/rev6-check/records.jsonl
-    steps:
+      PASS: "1"
+    steps: &pass-steps
       - name: Check out the planned commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -380,17 +439,36 @@ jobs:
         env:
           TREE: ${{ needs.plan.outputs.tree }}
         run: printf '%s\n' "$TREE" > verification/rev6-check/tree.txt
+      # Only from the cache: a miss starts the shard from its first
+      # program. The exact key never exists yet; restore-keys takes the
+      # newest entry with the shard's prefix.
       - name: Restore the shard's records
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.REC_FILE }}
-          key: ${{ env.REC_PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
+          key: >-
+            ${{ env.REC_PREFIX }}${{ github.run_id }}-${{
+            github.run_attempt }}-${{ env.PASS }}
           restore-keys: ${{ env.REC_PREFIX }}
+      # Counted before the run, so the summary below has it even if the
+      # run step is killed. Whole lines: a line cut short has no newline.
+      - name: Count the restored records
+        id: restored
+        working-directory: verification/rev6-check
+        run: |
+          count=0
+          if [ -f records.jsonl ]; then count=$(wc -l < records.jsonl); fi
+          echo "count=$count" >> "$GITHUB_OUTPUT"
 
       # A failing or capped program is judged by the merge, so exit 1
       # passes when the report ends TIER FAILS. A crash also exits 1 but
-      # prints no report; exit 2, a signal or a timeout fail the step.
+      # prints no report. Exit 3 ending TIER STOPPED means the budget ran
+      # out: the step passes and a later pass resumes the shard (in the
+      # last pass, the job fails after the save and upload below). Exit
+      # 2, any other ending, a signal, a timeout or a failure to capture
+      # the output fail the step.
       - name: Run the shard
+        id: run
         timeout-minutes: 330
         working-directory: verification/rev6-check
         env:
@@ -400,14 +478,29 @@ jobs:
           WORKERS: ${{ needs.plan.outputs.workers }}
           CAP: ${{ needs.plan.outputs.cap }}
           TIER: ${{ needs.plan.outputs.tier }}
+          BUDGET: ${{ needs.plan.outputs.budget }}
           K: ${{ matrix.k }}
           N: ${{ needs.plan.outputs.shards }}
         run: |
+          # The summary step below reads this file, even after a timeout.
           out="$RUNNER_TEMP/tier.out"
-          code=0
+          # plan stripped leading zeros, so this is decimal arithmetic.
+          seconds=$((BUDGET * 60))
+          # pipefail would give the rightmost failing status, tee's if
+          # both fail, so each status is read from PIPESTATUS instead.
+          set +e
           node tier.mjs "$FIBERS" "$STATEMENTS" "$OPS" "$WORKERS" "$CAP" \
-            "$TIER" --shard "$K/$N" --out records.jsonl > "$out" || code=$?
-          cat "$out"
+            "$TIER" --shard "$K/$N" --out records.jsonl \
+            --budget "$seconds" | tee "$out"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          code=${statuses[0]}
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # Without the whole output, the last line can't be trusted.
+          if [ "${statuses[1]}" != 0 ]; then
+            echo "::error::tee exited ${statuses[1]}; the output is lost"
+            exit 1
+          fi
           last=$(tail -n 1 "$out")
           if [ "$code" = 0 ]; then exit 0; fi
           if [ "$code" = 1 ] && [ "$last" = "TIER FAILS" ]; then
@@ -415,15 +508,46 @@ jobs:
               "the merge judges it."
             exit 0
           fi
-          echo "::error::tier.mjs exited $code without a TIER FAILS report"
+          if [ "$code" = 3 ] && [ "$last" = "TIER STOPPED" ]; then
+            echo "stopped=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::The budget stopped this shard; its records" \
+              "are saved for the next pass or a rerun."
+            exit 0
+          fi
+          echo "::error::tier.mjs exited $code without a TIER FAILS or" \
+            "TIER STOPPED ending"
           exit 1
+
+      # A step of its own, so a pass whose run step failed, or was killed
+      # at its time limit, still gets its line. A killed step sets no
+      # code, so the line gives the step's outcome instead.
+      - name: Note the pass in the job summary
+        if: always() && steps.restored.outcome == 'success'
+        working-directory: verification/rev6-check
+        env:
+          K: ${{ matrix.k }}
+          BEFORE: ${{ steps.restored.outputs.count }}
+          CODE: ${{ steps.run.outputs.code }}
+          OUTCOME: ${{ steps.run.outcome }}
+        run: |
+          out="$RUNNER_TEMP/tier.out"
+          last="" after=0
+          if [ -f "$out" ]; then last=$(tail -n 1 "$out"); fi
+          if [ -f records.jsonl ]; then after=$(wc -l < records.jsonl); fi
+          status="exit $CODE"
+          if [ -z "$CODE" ]; then status="no exit status, step $OUTCOME"; fi
+          echo "- pass $PASS, shard $K, attempt $GITHUB_RUN_ATTEMPT:" \
+            "$status ($last), $BEFORE records restored, $after at the" \
+            "end, $((after - BEFORE)) added" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the shard's records
         if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.REC_FILE }}
-          key: ${{ env.REC_PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
+          key: >-
+            ${{ env.REC_PREFIX }}${{ github.run_id }}-${{
+            github.run_attempt }}-${{ env.PASS }}
       # Both files share a directory, so the artifact holds records.jsonl
       # and tree.txt at its top level.
       - name: Upload the shard's records
@@ -437,9 +561,51 @@ jobs:
           overwrite: true
           retention-days: 14
           if-no-files-found: warn
+      # After the save and upload, so "Re-run failed jobs" resumes the
+      # shard from these records.
+      - name: Fail if the budget stopped the shard in the last pass
+        if: env.PASS == '3' && steps.run.outputs.stopped == 'true'
+        run: |
+          echo "::error::The budget stopped this shard in the last pass." \
+            "Its records are saved; re-run the failed jobs to resume it."
+          exit 1
+
+  # The same condition as merge, so one broken shard does not keep the
+  # others from resuming.
+  resume-1:
+    needs: [plan, shard]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success'
+      && needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy: *shards
+    env:
+      REC_PREFIX: >-
+        ${{ needs.plan.outputs.records }}-${{ matrix.k }}-of-${{
+        needs.plan.outputs.shards }}-
+      REC_FILE: verification/rev6-check/records.jsonl
+      PASS: "2"
+    steps: *pass-steps
+
+  resume-2:
+    needs: [plan, resume-1]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success'
+      && needs.plan.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy: *shards
+    env:
+      REC_PREFIX: >-
+        ${{ needs.plan.outputs.records }}-${{ matrix.k }}-of-${{
+        needs.plan.outputs.shards }}-
+      REC_FILE: verification/rev6-check/records.jsonl
+      PASS: "3"
+    steps: *pass-steps
 
   merge:
-    needs: [plan, shard]
+    needs: [plan, resume-2]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success'
       && needs.plan.outputs.run == 'true' }}

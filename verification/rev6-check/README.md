@@ -30,7 +30,7 @@ The three parts import nothing from one another.
 ## Running the tier
 
     node tier.mjs <fibers> <statements> <ops> [workers] [nodeCap]
-      [main|clock] [--shard k/n] [--out FILE]
+      [main|clock] [--shard k/n] [--out FILE] [--budget SECONDS]
     node tier-merge.mjs --bounds <fibers> <statements> <ops>
       --tier main|clock FILE...
 
@@ -50,6 +50,27 @@ they came from. Only the header's timing differs.
   programs already recorded, so a stopped job resumes. A last line cut
   short by a kill is removed first. The report covers every record in
   the file.
+- `--budget SECONDS`, from 0 to 86400, stops the run when that much
+  time has passed since `tier.mjs` started, counting the time spent
+  reading the record file. The main thread terminates every worker,
+  keeps the records already appended and writes nothing for the
+  programs still running. A record can't be half-written: only the main
+  thread appends, one whole line per write, and the stop runs between
+  writes. `tier.mjs` then prints `unfinished <index>` for each program
+  with no record, in index order, and `TIER STOPPED`. It prints no
+  report and exits 3. If every program already has its record when the
+  time runs out, and only a worker's `done` message is still to come,
+  the run is complete: the workers are terminated and `tier.mjs` prints
+  the report and exits as usual. A rerun with `--out` resumes, with or
+  without a budget, and ends with the same report as a run never
+  stopped. A program cut off starts again from the beginning, so one
+  that takes longer than the budget never finishes. When a run that had
+  work left stops without finishing a single program, `tier.mjs` says
+  `no program finished within the budget` on stderr. With `--budget 0`
+  it runs nothing and exits 3, unless no program is left to run; then
+  it prints the report as usual. The arguments and the record file are
+  checked first, so a bad file still exits 2. `budget.mjs` holds the
+  stopping logic and `budget.test.mjs` checks it.
 - `tier-merge.mjs` reads the files of every shard and prints the same
   report, with `merged from N files` in place of the timing. Before the
   verdict it lists any program of the tier that no file has (`missing`)
@@ -72,8 +93,11 @@ The merge's verdict is the first that applies:
 Both tools exit 1 on a failing statement or a program over the cap, and
 the merge also on a missing or an unexpected index. Otherwise they exit
 0 when the report is printed. A worker that dies (out of memory, say)
-stops `tier.mjs` with an error and exit 1, before the report; with
-`--out`, a rerun resumes. They exit 2, before any report, on:
+or exits before it is done, even with status 0, stops `tier.mjs` with
+an error and exit 1, before the report; with `--out`, a rerun resumes.
+A worker that the budget terminates is not an error: `tier.mjs` exits
+3 if a program is left without a record, and otherwise prints the
+report and exits 0 or 1 as usual. They exit 2, before any report, on:
 
 - bad arguments (the usage is printed);
 - a record file that cannot be read: missing, a directory, or
@@ -95,12 +119,48 @@ runners. To start it, open the Actions tab, choose the Tier workflow
 and press "Run workflow". The inputs are `ref` (the branch, tag or
 commit to check, default `dossier-fuel`), `fibers`, `statements` and
 `ops` (default 2, 3 and 3), `tier` (`main` or `clock`), `shards` (1 to
-256, default 120), `workers` per shard (default 4) and `cap` (default
-2000000). Each shard runs `tier.mjs --shard k/n --out records.jsonl`.
-If a shard fails or times out and you rerun it, it resumes from the
-records it saved, as long as that cache entry is still there; if not,
-it starts over. The report appears in the summary of the run's merge
-job. If the tier passes, the full report is also uploaded as the
+256, default 120), `workers` per shard (default 4), `cap` (default
+2000000) and `budget`, the minutes each pass of a shard may run (1 to
+320, default 300; pull requests use 300). Each shard runs
+`tier.mjs --shard k/n --out records.jsonl --budget <seconds>`. The
+step's limit is 330 minutes, so 320 leaves 10 to stop, save and upload.
+Reading the record file and dealing the work count against both the
+budget and that limit, but at the sizes run so far they take well under
+10 minutes.
+
+A shard runs in up to three passes, the jobs `shard`, `resume-1` and
+`resume-2`, each after the one before. Every pass restores the shard's
+newest records from the Actions cache and runs what is left. It then
+saves the records under a key of its own (the run id, the attempt and
+the pass), since a cache entry can't be overwritten, and uploads the
+whole file as `tier-rec-<k>`, replacing the last pass's copy. A pass
+whose shard the budget stops (exit 3, `TIER STOPPED`) still passes, and
+the next pass resumes the shard. A shard that is already complete runs
+nothing and passes in a minute or two. A resume pass runs even when a
+shard failed in the pass before, so one broken shard doesn't hold the
+others back. Each pass adds one line per shard to its job summary: the
+pass, the shard, the attempt, the exit status, and the records restored,
+held at the end and added. The line is written by a step of its own, so
+a pass whose run step failed or hit its time limit still has one. A
+pass whose shard stops having added none is a warning sign, not a
+diagnosis. A program may take longer than the budget, or reading the
+record file and dealing the work may have used the whole budget before
+any worker started. The later passes still try the shard, and the
+owner decides what to do after the run.
+
+If the budget stops a shard in `resume-2`, that job saves and uploads
+its records, then fails. The merge also fails, since programs are
+missing. "Re-run failed jobs" then resumes the shard from those
+records, and the merge runs again. If a shard fails or times out and
+you rerun it, it also resumes from the records it saved, as long as
+that cache entry is still there (GitHub evicts entries not used for 7
+days); if not, it starts over. The report appears in the summary of the
+run's merge job.
+
+Before it looks for an earlier report, a manual run checks that the
+commit's `tier.mjs` accepts `--budget`. A commit from before the budget
+fails the plan job: manual runs of such commits are no longer
+supported. If the tier passes, the full report is also uploaded as the
 artifact `tier-report-<tree>-<fibers>-<statements>-<ops>-<tier>-<cap>`,
 where `<tree>` is the git tree hash of this directory. If not, it is
 uploaded as `tier-report-failed-<run id>`. When a manual run's code and
