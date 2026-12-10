@@ -1284,9 +1284,15 @@ const S16b = {
   },
 };
 
-// Only a new turn (of any cause) may not come between a done and its settle:
-// events of the turn in which the closure completed may follow it.
-const DONE_GAP = new Set(['turn']);
+// Neither a new turn (of any cause) nor a delivery may come between a done
+// of any outcome and its settle. Events of the closure's turn that cross no
+// await (rootExit, release, abort) may. A delivery follows its turn's
+// applied sample, so one in the gap shows the executor went on past an
+// await without settling, even inside the open turn (issue #51). M8: a run's
+// Effect "can finish outside a turn and during the freeze"; §7.4: after a
+// retryable failure the executor "runs no turn, delivers nothing, issues no
+// command". Consume and sample stay allowed in the gap.
+const DONE_GAP = new Set(['turn', 'deliver']);
 const PREFIX_OK = new Set(['done', 'settle', 'propose', 'wrapper',
   'consume', 'warn', 'sdkIssue']);
 const FROZEN_FORBIDS = new Set(['turn', 'deliver', 'issue', 'enter']);

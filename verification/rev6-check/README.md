@@ -195,6 +195,7 @@ in 3 shards.
 | Every mutant differs from the base model | `witnesses.mjs` (`replayWitness`) | each witness differs by construction |
 | Verdicts | `node tick.check.mjs 2 2 2` | `node tick.check.mjs control 1 2 1` |
 | Shards, record files and resume give the same report | `node tier.test.mjs` | failed before `tierlib.mjs` existed; checks rejected records, a duplicate and a missing index |
+| A budget stops a run and a resume finishes it | `node budget.test.mjs` | a `budget.mjs` whose timer never fires must fail |
 
 `merged.check.mjs` also compares boundary coverage: the tags reached over
 every leaf of the unmerged search against those over every leaf arrival of

@@ -629,6 +629,48 @@ const RECANCEL_BAD = edit(RECANCEL_OK, (h) => {
   a.end.at = a.trace.length - 1;
 });
 
+// The M8 witness of issue #51 (handlerScheduler), cut down. r1 fails
+// retryably while the turn opened by s1's completion awaits its sample.
+// The mutant goes on past that await and delivers s1 before it settles r1.
+const GAP_PROGRAM = prog([{ s: 'run', op: 'r1', behaviour: 'retryable' },
+  { s: 'sleep', op: 's1', ms: 1 }, { s: 'sleep', op: 's2', ms: 1 },
+  { s: 'await', op: 's1' }, { s: 'await', op: 'r1' }, ret]);
+const GAP_J = J(S(), N(0, ok(0)), C('run', 'r1'), C('sleep', 's1', { ms: 1 }),
+  C('sleep', 's2', { ms: 1 }), N(3, ok()), S(), N(4, ok()), N(6, ok(1)));
+// Up to r1's retryable done, inside the turn awaiting the sample at 6.
+const GAP_HEAD = [...first(), T.issue(2), T.issue(3), T.issue(4),
+  T.wrapper('r1', 2), T.enter('r1', 2), T.consume(5), T.turn('journal', 5),
+  T.issue(6), T.wrapper('sample:6', 6), T.enter('sample:6', 6),
+  T.done('r1', 2, 'retryable')];
+const GAP_SAMPLE_DONE = [T.done('sample:6', 6, 'ok'),
+  T.settle('sample:6', 6, 'ok'), T.propose('sample:6', 6, 'ok')];
+const GAP_RETRY = [T.settle('r1', 2, 'retryable'), T.freeze(),
+  T.propose('r1', 2, 'retryable')];
+const gapAttempt = (journalOut, trace) => att({ journalOut, trace,
+  effects: [eff('r1', 'retryable')],
+  end: { kind: 'retry', at: trace.length - 1 } });
+
+// The mutant's attempt 0: the sample's entries consumed, s1 delivered, and
+// only then r1 settled and the attempt frozen.
+const DONE_GAP_DELIVERS = hist(GAP_PROGRAM, [gapAttempt(GAP_J, [...GAP_HEAD,
+  T.consume(7), ...GAP_SAMPLE_DONE, T.consume(8), T.sample(6, 1),
+  T.deliver('s1', ok()), ...GAP_RETRY])]);
+// The base executor's attempt 0: r1 settles and the attempt freezes right
+// after the done; s2's completion is consumed and the sample's closure
+// finishes during the freeze, and nothing is delivered.
+const DONE_GAP_SETTLES = hist(GAP_PROGRAM, [gapAttempt(GAP_J,
+  [...GAP_HEAD, T.settle('r1', 2, 'retryable'), T.freeze(), T.consume(7),
+    ...GAP_SAMPLE_DONE, T.propose('r1', 2, 'retryable')])]);
+// The mutant's attempt with only its delivery taken out: consuming and
+// applying the sample between the done and the settle is allowed.
+const notDeliver = (e) => e.t !== 'deliver';
+const dropDelivery = (h) => {
+  const a = h.attempts[0];
+  a.trace = a.trace.filter(notDeliver);
+  a.end.at = a.trace.length - 1;
+};
+const DONE_GAP_AWAITS = edit(DONE_GAP_DELIVERS, dropDelivery);
+
 // Histories the model produced for issue #55 (fixtures/issue55/README.md):
 // the SDK cancels a call on the first cancel signal after a replay (S13),
 // and the executor cancels a call its fiber exited without awaiting (S15).
@@ -643,7 +685,7 @@ const VALID = { ...ISSUE55, FROZEN_SDK, FROZEN_SDK_PREFIX,
   EXIT_CALL, EXIT_REABORT, DROP, HELD, CUT_BEFORE_SAMPLE, CUT_AFTER_SAMPLE,
   REABORT_NO_EFFECT, RETRY_ROOT, UNINT, RUN, TWO_RUNS, CRASH, LIVE, ENDED, FREEZE, CALL409, CLOSING,
   CANCEL, TWO_CANCEL, ORDER, DEADLINE, REABORT, RETAINED, UNSTARTED, SLEEPS,
-  CHAIN, RACE_SLEEP, SUSP, KILLED, BLOCKED };
+  CHAIN, RACE_SLEEP, SUSP, KILLED, BLOCKED, DONE_GAP_SETTLES };
 
 // ------------------------------------------------- counterexamples
 
@@ -976,6 +1018,11 @@ EXTRA.push(
   ['S13', RECANCEL_BAD],      // the second signal makes the SDK cancel c1 again
 );
 
+EXTRA.push(
+  // M8, §7.4: a delivery between a retryable done and its settle (#51)
+  ['S16b', DONE_GAP_DELIVERS],
+);
+
 // Counterexamples for a cancel at a fiber's exit (amended S15): in B-S15 the
 // root releases c1 with cause "exit" just before the executor cancels it,
 // and the root exits after that. Each edit takes away the occasion.
@@ -1046,7 +1093,9 @@ const FREEZE_REFUSED = edit(FREEZE, (h) => {
   a.journalOut[3].value = { terminal: 'aborted' };
   a.effects = [eff('r1', 'aborted', { attempt: 1, entered: false, abortedAtEntry: true })];
 });
-const ACCEPT_ONLY = [['S16b', FREEZE_REFUSED], ['S16e', REABORT_NO_EFFECT]];
+const ACCEPT_ONLY = [['S16b', FREEZE_REFUSED], ['S16e', REABORT_NO_EFFECT],
+  // #51: settled at once after the done; consumed and sampled, not delivered
+  ['S16b', DONE_GAP_SETTLES], ['S16b', DONE_GAP_AWAITS]];
 
 // --------------------------------------------------- pair predicates
 

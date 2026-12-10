@@ -1335,12 +1335,19 @@ const freezeAtFirstRetrySettle = (I) => {
 
 // M8, from the closure's side: the executor learns of a completion once the
 // turn running when the closure completed has finished its synchronous work,
-// so events of that same turn may follow a `done` (a closure aborted by the
-// turn can finish inside it). No new turn, of any cause, starts between a
-// closure's `done` and its `settle`; a delivery in a later turn would need
-// one. And the first retryable settlement acted on is that of the first
-// closure that completed retryably.
-const DONE_GAP_FORBIDS = new Set(['turn']);
+// so events of that same turn that cross no await (`rootExit`, `release`,
+// `abort`) may follow a `done`. Neither a new turn, of any cause, nor a
+// delivery may come between a closure's `done` and its `settle`, whatever
+// the outcome. A delivery follows its turn's applied sample, so one in the
+// gap shows the executor went on past an await, even inside the turn that
+// was already open (issue #51). M8 says a run's Effect "does not need a turn
+// to make progress" and "can finish outside a turn and during the freeze",
+// and §7.4 says that once a closure fails retryably the executor "runs no
+// turn, delivers nothing, issues no command". Consuming and applying the
+// sample stay allowed: forbidding them risks rejecting correct histories.
+// And the first retryable settlement acted on is that of the first closure
+// that completed retryably.
+const DONE_GAP_FORBIDS = new Set(['turn', 'deliver']);
 const settleOf = (I, d) => I.ev.find((e) => e.pos > d.pos && e.t === 'settle'
   && e.cmdIdx === d.cmdIdx) ?? null;
 
