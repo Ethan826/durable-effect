@@ -237,6 +237,7 @@ in 3 shards.
 | Monitors agree with predicates | `node monitors.test.mjs` | blind S7, P2 and S12 monitors must disagree |
 | Equal state keys have identical futures | `node statekey.check.mjs` | `... broken` drops true time and must fail |
 | The SDK's own commands are traced as `sdkIssue` | `node sdkissue.check.mjs` | failed on its witnesses before `env.mjs` emitted the event |
+| A run whose result was consumed is never aborted by its deadline, in the freeze too (#59) | `node freeze.check.mjs` | failed on its #59 witness, in the exhaustive walk of that witness's prefix (4 late aborts in its 109 continuations) and on the 1-3-2 walks before `consumeFrozen` marked the run consumed, and again with that fix reverted |
 | Clock readings and ticks change nothing else | `node slice.check.mjs readings` / `ticks` | `readings-control` and `ticks-control` must fail |
 | Search counts, cap and key | `node merged.test.mjs` | failed on old search |
 | Merging hides no failure | `FREEZE=1 node merged.check.mjs 4 150000` | below |

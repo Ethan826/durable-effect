@@ -53,6 +53,12 @@ const consumeCancel = (exec, io, entry) => {
   enqueue(exec, { kind: "cancel", entryIdx: entry.idx });
 };
 
+// A run whose own result the race consumed has its deadline leave the
+// race (§7.3, C23), frozen or not: the next attempt reads the same
+// journal and would not abort it (#59).
+const isRunResult = (exec, role) =>
+  role.role === "op" && exec.ops[role.op].kind === "run";
+
 // C25, M11: during the freeze only deadlines are acted on; every other
 // entry leaves the race and waits for the next attempt.
 const consumeFrozen = (exec, io, entry) => {
@@ -61,6 +67,9 @@ const consumeFrozen = (exec, io, entry) => {
   const isResult = entry.value.invocationId === undefined;
   if (role && role.role === "deadline" && isResult) {
     return consumeDeadline(exec, io, exec.ops[role.op]);
+  }
+  if (role && isResult && isRunResult(exec, role)) {
+    exec.ops[role.op].consumed = true;
   }
   exec.gone[isResult ? `r:${entry.of}` : `i:${entry.of}`] = true;
 };

@@ -393,6 +393,8 @@ jobs:
         run: node statekey.check.mjs
       - name: SDK issues
         run: node sdkissue.check.mjs
+      - name: Deadlines in the freeze
+        run: node freeze.check.mjs
       - name: Ticks at 1 1 1
         run: node tick.check.mjs 1 1 1
       - name: Merging hides no failure
