@@ -74,6 +74,23 @@ HISTORIES.forEach(([name, h]) => {
   });
 });
 
+// S4's two non-member messages (#59): where the predicate gives one, the
+// monitor gives the same, so the two name the same failure.
+const NON_MEMBER_MSGS = [
+  "race consumed a deadline completion after its run's result",
+  'race consumed a result of an operation that is not a member'];
+const s4 = monitors.find((m) => m.id === 'S4');
+const nonMemberCases = HISTORIES.filter(([, h]) =>
+  NON_MEMBER_MSGS.includes(byId.get('S4').check(h)?.msg));
+nonMemberCases.forEach(([name, h]) => {
+  const want = byId.get('S4').check(h).msg;
+  const got = runMonitor(s4, streamOf(h), name)?.msg;
+  report(got === want, `S4 monitor message on ${name}`,
+    `: predicate "${want}", monitor "${got}"`);
+});
+report(NON_MEMBER_MSGS.every((msg) => nonMemberCases.some(([, h]) =>
+  byId.get('S4').check(h).msg === msg)), 'both S4 non-member messages seen');
+
 // Gate integrity: the agreement check must be able to fail. A monitor that
 // never sees trace events must disagree with its predicate somewhere.
 const blind = (m) => ({ ...m, step: (M, item) => (item.s === 'event' ? M : m.step(M, item)) });

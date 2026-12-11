@@ -534,20 +534,30 @@ const consumedOnce = (I) => {
 const cancelledBefore = (I, cmdIdx, pos) => executorCancels(I)
   .some((x) => x.cmd.target === cmdIdx && x.pos < pos);
 
+const NOT_MEMBER =
+  'race consumed a result of an operation that is not a member';
+const LATE_DEADLINE =
+  "race consumed a deadline completion after its run's result";
+
+// The message for consuming c, which is not a member of the race, else
+// null. A deadline sleep stops being pending once its run's result is
+// consumed (§7.3), in and out of the freeze.
 const consumedNonMember = (I, c) => {
   if (c.cls.kind === 'deadline') {
     const run = I.deadlineRun.get(c.entry.of);
-    return run !== undefined && resultConsumePos(I, run) < c.pos;
+    return (run !== undefined && resultConsumePos(I, run) < c.pos)
+      ? LATE_DEADLINE : null;
   }
-  if (c.cls.kind !== 'result' || c.cls.cmd.c === 'run') return false;
-  return (I.releases.get(c.cls.op) ?? Infinity) < c.pos
-    || cancelledBefore(I, c.entry.of, c.pos);
+  if (c.cls.kind !== 'result' || c.cls.cmd.c === 'run') return null;
+  return ((I.releases.get(c.cls.op) ?? Infinity) < c.pos
+    || cancelledBefore(I, c.entry.of, c.pos)) ? NOT_MEMBER : null;
 };
 
 const noNonMemberConsumed = (I) => firstFailure(
-  I.consumes.filter((c) => c.pos <= I.cut),
-  (c) => (consumedNonMember(I, c)
-    ? fail('race consumed a result of an operation in no set', c) : null));
+  I.consumes.filter((c) => c.pos <= I.cut), (c) => {
+    const msg = consumedNonMember(I, c);
+    return msg ? fail(msg, c) : null;
+  });
 
 // Members whose presence in the race the statement fixes, whatever the
 // fibers do: every run (samples included) until its result is consumed,

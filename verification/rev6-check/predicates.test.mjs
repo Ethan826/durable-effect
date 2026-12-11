@@ -1097,6 +1097,67 @@ const ACCEPT_ONLY = [['S16b', FREEZE_REFUSED], ['S16e', REABORT_NO_EFFECT],
   // #51: settled at once after the done; consumed and sampled, not delivered
   ['S16b', DONE_GAP_SETTLES], ['S16b', DONE_GAP_AWAITS]];
 
+// S4's deadline branch (#59). A deadline sleep is pending until its own
+// completion or its run's result is consumed, so once the run's result is
+// consumed the race may not consume the deadline's completion.
+
+// r1 finishes inside its 2-tick deadline and the race consumes its result;
+// the deadline's completion, journaled after it, is then consumed as well.
+const LATE_DEADLINE = hist(
+  prog([{ s: 'run', op: 'r1', behaviour: 'ok', deadline: 2 },
+    { s: 'await', op: 'r1' }, ret]),
+  [att({
+    journalOut: J(S(), N(0, ok(0)), C('run', 'r1'),
+      C('sleep', 'deadline', { ms: 2 }), N(2, ok('v')), N(3, ok()), S(),
+      N(6, ok(2)), O('success')),
+    trace: [...first(), T.issue(2), T.issue(3), T.consume(4), T.consume(5),
+      ...jturn(4, 6, 7, 2), T.deliver('r1', ok('v')), T.exit('success')],
+    effects: [eff('r1', 'ok')],
+  })], 'success');
+
+// r2's retryable failure freezes the attempt while r1, with a 2-tick
+// deadline, is still running. The race goes on consuming during the freeze.
+const FROZEN_DEADLINE_PROGRAM = prog([
+  { s: 'run', op: 'r1', behaviour: 'ok', deadline: 2 },
+  { s: 'run', op: 'r2', behaviour: 'retryable' },
+  { s: 'await', op: 'r1' }, { s: 'await', op: 'r2' }, ret]);
+const FROZEN_DEADLINE_J = [S(), N(0, ok(0)), C('run', 'r1'),
+  C('sleep', 'deadline', { ms: 2 }), C('run', 'r2')];
+const FROZEN_DEADLINE_T = [...first(), T.issue(2), T.issue(3), T.issue(4),
+  T.wrapper('r2', 4), T.enter('r2', 4), T.settle('r2', 4, 'retryable'),
+  T.freeze()];
+const frozenDeadline = (tail, consumes, r1) => hist(FROZEN_DEADLINE_PROGRAM, [
+  att({ journalOut: J(...FROZEN_DEADLINE_J, ...tail),
+    trace: [...FROZEN_DEADLINE_T, ...consumes,
+      T.propose('r2', 4, 'retryable')],
+    effects: [eff('r1', r1), eff('r2', 'retryable')],
+    end: { kind: 'retry', at: FROZEN_DEADLINE_T.length + consumes.length } }),
+]);
+// While frozen, r1's result is consumed, then its deadline's completion.
+const FROZEN_LATE_DEADLINE = frozenDeadline([N(2, ok('a')), N(3, ok())],
+  [T.consume(5), T.consume(6)], 'ok');
+// While frozen, the deadline's completion is consumed first, r1 is aborted
+// for it, and then r1's aborted result is consumed.
+const FROZEN_EARLY_DEADLINE = frozenDeadline(
+  [N(3, ok()), N(2, { terminal: 'aborted' })],
+  [T.consume(5), T.abort('r1', 'deadline'), T.consume(6)], 'aborted');
+
+EXTRA.push(
+  ['S4', LATE_DEADLINE],          // deadline consumed after its run's result
+  ['S4', FROZEN_LATE_DEADLINE],   // the same, during the freeze
+);
+ACCEPT_ONLY.push(
+  ['S4', DEADLINE],               // deadline consumed before its run's result
+  ['S4', FROZEN_EARLY_DEADLINE],  // the same, during the freeze
+);
+
+// The message each new S4 rejection must give, so the case is shown to be
+// rejected by the deadline branch and not by another of S4's checks.
+const DEADLINE_MSG =
+  "race consumed a deadline completion after its run's result";
+const MESSAGES = [['LATE_DEADLINE', LATE_DEADLINE, 'S4', DEADLINE_MSG],
+  ['FROZEN_LATE_DEADLINE', FROZEN_LATE_DEADLINE, 'S4', DEADLINE_MSG]];
+
 // --------------------------------------------------- pair predicates
 
 const PAIR_CASES = {
@@ -1193,6 +1254,11 @@ const main = () => {
     const b = runCheck(byId.get(id), bad);
     report(!b.error && b.result !== null, `${id} rejects extra case`,
       b.error ? `: ${b.error.stack}` : b.result ? `: ${b.result.msg}` : ': accepted');
+  });
+  MESSAGES.forEach(([name, h, id, msg]) => {
+    const b = runCheck(byId.get(id), h);
+    report(!b.error && b.result?.msg === msg, `${id} rejects ${name} with`,
+      ` "${msg}"${b.error ? `: ${b.error.stack}` : `: got ${b.result?.msg}`}`);
   });
 
   pairPredicates.forEach((p) => {

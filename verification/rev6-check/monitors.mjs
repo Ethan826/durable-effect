@@ -489,11 +489,22 @@ const consumeS4 = (a, e) => {
   if (cls.k === 'result' && ['run', 'call', 'attach'].includes(cls.c) && !(cls.op in a.resultAt)) {
     a.resultAt[cls.op] = e.pos;
   }
-  const nonMember = cls.k === 'deadline'
-    ? a.deadlineOf[e.entry.of] !== undefined && firstPos(a.resultAt, a.deadlineOf[e.entry.of]) < e.pos
-    : cls.k === 'result' && cls.c !== 'run'
-      && (firstPos(a.relAt, cls.op) < e.pos || firstPos(a.cancelAt, e.entry.of) < e.pos);
-  if (nonMember) pend(a, e.pos, fail('race consumed a result of an operation in no set', { idx: e.entryIdx }));
+  const msg = nonMemberMsg(a, e, cls);
+  if (msg) pend(a, e.pos, fail(msg, { idx: e.entryIdx }));
+};
+
+// The message for consuming a non-member of the race, else null. A deadline
+// sleep stops being pending once its run's result is consumed (§7.3).
+const nonMemberMsg = (a, e, cls) => {
+  if (cls.k === 'deadline') {
+    const run = a.deadlineOf[e.entry.of];
+    return (run !== undefined && firstPos(a.resultAt, run) < e.pos)
+      ? "race consumed a deadline completion after its run's result" : null;
+  }
+  if (cls.k !== 'result' || cls.c === 'run') return null;
+  return (firstPos(a.relAt, cls.op) < e.pos
+    || firstPos(a.cancelAt, e.entry.of) < e.pos)
+    ? 'race consumed a result of an operation that is not a member' : null;
 };
 
 const memberAt = (a, entry, t, journal) => {
