@@ -33,7 +33,8 @@ const check = (ok, what) => {
 
 const indexOf = (entry) => entry.index;
 const numeric = (a, b) => a - b;
-const indicesOf = (shard) => [...selected(bounds, tier, shard)]
+// The plain rule (--no-quotient); quotient.test.mjs checks the other.
+const indicesOf = (shard) => [...selected(bounds, tier, shard, false)]
   .map(indexOf);
 
 // The report's lines as one string, or the error combine gave.

@@ -385,6 +385,10 @@ jobs:
         run: node tier.test.mjs
       - name: Time budget
         run: node budget.test.mjs
+      - name: One search per class
+        run: node quotient.test.mjs
+      - name: Classes have equal records
+        run: node quotient.check.mjs quick
       - name: State keys
         run: node statekey.check.mjs
       - name: SDK issues

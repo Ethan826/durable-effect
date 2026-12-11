@@ -4,33 +4,33 @@
 // one per line. combine reads records in index order, so the report
 // depends only on the set of records, not on who produced them.
 // selected's index counts every program of model.programs(bounds); shard
-// { k, n } keeps indices k modulo n. A record's failures map a statement
-// id to { msg, path }, its first witness in search order; boundaries map
-// a tag to its leaf arrivals. combine returns { error, total }; missing
-// returns { missing, unexpected }, each increasing. readRecords checks
-// each line against expected = { tier, cap, programs, anyIndex } (cap
-// undefined: any cap; programs: programsByIndex; an index not in it is
-// an error unless anyIndex) and returns { records, cut, error }: cut is
-// the byte length of the whole lines when the last has no newline (it is
-// dropped), else null; error names an unreadable file or the first bad
-// line, else null. report's header is { tier, bounds, how }.
-// Record files are written by tier.mjs. The checks catch a truncated or
-// corrupted file and records from another run (tier, cap, shard,
-// program). A deliberately forged record is not caught: its internal
-// consistency beyond these checks is not verified.
+// { k, n } keeps the programs whose representative's index (quotient.mjs)
+// is k modulo n (clock tier or no quotient: their own index). A record's
+// failures map a statement id to { msg, path }, its first witness in
+// search order; boundaries map a tag to its leaf arrivals. combine
+// returns { error, total }; missing returns { missing, unexpected }, each
+// increasing. readRecords checks each line against expected = { tier,
+// cap, programs, anyIndex } (cap undefined: any cap; programs:
+// programsByIndex; an index not in it is an error unless anyIndex) and
+// returns { records, cut, error }: cut is the byte length of the whole
+// lines when the last has no newline (it is dropped), else null; error
+// names an unreadable file or the first bad line, else null. report's
+// header is { tier, bounds, how }. The checks catch a truncated or
+// corrupted file and records from another run, not a forged record.
 import { appendFileSync, readFileSync } from "node:fs";
 import * as model from "./model.mjs";
 import { explore } from "./merged.mjs";
 import { boundaries } from "./predicates.mjs";
 import { dropsTicks, kinds } from "./ticks.mjs";
+import { numbered } from "./quotient.mjs";
 
 /** The shard that keeps every program of the tier. */
 export const WHOLE = Object.freeze({ k: 0, n: 1 });
 const show = (value) => JSON.stringify(value);
 
-// One clock reading except in the clock tier, and no ticks where
-// ticks.mjs allows it (README.md, "Reductions in force").
-const limitsFor = (program, tier) => ({
+/** A program's limits in a tier: one clock reading but in the clock
+ * tier, no ticks where ticks.mjs allows (README, "Reductions in force"). */
+export const limitsFor = (program, tier) => ({
   readings: tier === "clock" ? [0, 2, 3] : [0],
   ...(dropsTicks(program) ? { ticks: 0 } : {}),
 });
@@ -39,36 +39,40 @@ const limitsFor = (program, tier) => ({
 const timed = (has) => has.has("sleep") || has.has("clock");
 const inTier = (program, tier) => tier !== "clock" || timed(kinds(program));
 
-/** Yields each program of the tier in the shard, with its index. */
-export const selected = function* (bounds, tier, shard = WHOLE) {
-  let index = -1;
-  for (const program of model.programs(bounds)) {
-    index += 1;
-    if (index % shard.n !== shard.k) continue;
-    if (inTier(program, tier)) yield { index, program };
+/** Yields { index, program, rep } for each program of the tier in the
+ * shard; rep: its representative's index (main tier, quotient) or index. */
+export const selected = function* (bounds, tier, shard = WHOLE,
+  quotient = true) {
+  const all = () => model.programs(bounds);
+  // Main tier only: the oracle has not run under the clock tier's limits.
+  for (const entry of numbered(all, quotient && tier === "main")) {
+    if (entry.rep % shard.n !== shard.k) continue;
+    if (inTier(entry.program, tier)) yield entry;
   }
 };
 
 /** A map from each selected index to its program's JSON text. */
-export const programsByIndex = (bounds, tier, shard = WHOLE) => {
+export const programsByIndex = (bounds, tier, shard = WHOLE,
+  quotient = true) => {
   const programs = new Map();
-  for (const { index, program } of selected(bounds, tier, shard)) {
+  for (const { index, program } of selected(bounds, tier, shard, quotient)) {
     programs.set(index, show(program));
   }
   return programs;
 };
 
 const failureOf = ([id, { verdict, path }]) => [id, { msg: verdict.msg, path }];
-/** Explores one program and returns its record, a plain JSON object. */
-export const record = (index, program, tier, cap) => {
+/** Explores one program and returns its record, a plain JSON object;
+ * mutant, for a self-check, names a model mutant. */
+export const record = (index, program, tier, cap, mutant = null) => {
   const counts = {};
   const tally = (state) => {
     for (const tag of boundaries(model.history(state))) {
       counts[tag] = (counts[tag] ?? 0) + 1;
     }
   };
-  const options = { limits: limitsFor(program, tier) };
-  const found = explore(program, options, cap, tally);
+  const found = explore(program,
+    { limits: limitsFor(program, tier), mutant }, cap, tally);
   // Through JSON, so a record in memory equals one read from a file.
   return JSON.parse(show({ index, tier, cap, program,
     nodes: found.nodes, leaves: found.leaves, capped: found.capped,
@@ -77,12 +81,8 @@ export const record = (index, program, tier, cap) => {
 };
 
 const byIndex = (a, b) => a.index - b.index;
-const firstDuplicate = (sorted) => {
-  for (let i = 1; i < sorted.length; i += 1) {
-    if (sorted[i].index === sorted[i - 1].index) return sorted[i].index;
-  }
-  return null;
-};
+const repeatsLast = (r, i, all) => i > 0 && r.index === all[i - 1].index;
+const firstDuplicate = (sorted) => sorted.find(repeatsLast)?.index ?? null;
 
 const addFailures = (failures, r) => {
   for (const [id, { msg, path }] of Object.entries(r.failures)) {
