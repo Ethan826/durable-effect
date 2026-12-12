@@ -1,0 +1,233 @@
+variant baseline; server: restate-server 1.8.1; node v26.6.0; started 2026-12-12T03:12:43Z
+0 main inv_17fdf3ow88gW18XSpYvj4oUB3UrKm8fZLx sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=31
+1 main inv_11xRyWUBrmbZ67Z3Df49V9Vih86p4pdCor sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=60 cancelMs=194
+2 main inv_158TNzRqYjIX0c3FvsUv3jAr5E03c21UqH sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=458
+3 control inv_1dsUBV6LQXRn0dTLpfMFJHaebIJbtYktK2 sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=485
+4 main inv_13uVArtzoVmE6Tfeocvph8SSSb77XYu43F sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=491
+5 main inv_1bP9q6l1DN296MI7nBEnGAyk2ctGL0OcwM sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=482
+6 main inv_1kDDAoYzj2T06gTQN49aLWrXR3rVCmpTGO sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=405
+7 control inv_1eIBfB9rcH1j1a35q6NPIJqkErwlFbFdYY sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=490
+8 main inv_1aaTjPqRPbnu5NZ6ZMmj2Milpn0GiQoNSK sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=472
+9 main inv_1jKBc6Fa0A3b0x6dLq0mJ7ibclHaK5KH42 sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=201
+10 main inv_14ary2SoLWqh1am4lxWuJ5OkLRW2BmBASP sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=464
+11 control inv_16oF4jJocjOO1wEWRX5y0tOj4337yWZrEA sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=493
+12 main inv_1b4H16OmQzjn1CB2Kmfh4hkO38zNsGplhl sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=516
+13 main inv_10s8desUDZlN5IzguFw0mkaYo2dw9xrs7O sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=481
+14 main inv_15yYvSQioDud0ySwy9TQyrkBaXqKJKnO1e sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=465
+15 control inv_10cZOi9IR4uq0kWvGuEm2Etga5TNyHOsPR sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=482
+16 main inv_14K9woQBHGrX1bSqz4uHBmutGU9wMCWkyk sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=508
+17 main inv_173nONG8pVAn3RpJ3alEIsoyeXwLf9r1Wh sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=485
+18 main inv_19r8ETYzKWTd7ov6RNfaAGPyqGPfg2IOXL sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=471
+19 control inv_1eDt3WP4XqaW1GPDOVjQj1eSwpHQFjOND8 sig=6 s=7 id=3 -  completed:success attempts=2 delay=60 cancelMs=112
+20 main inv_13uNYzBKNhj47IMpXUsTg58lAm3IXJFUFB sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=474
+21 main inv_17zpwaBaCzuL4F57rjIet9XSolDOncKvZQ sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=202
+22 main inv_160JC4HzAi0c26lylvJnJt7jYb5MTLQrqi sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=60 cancelMs=243
+23 control inv_1joK13ofIYkE4Uc4DYeSAEznsCeROiUpkz sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=326
+24 main inv_15hKqKtS0RrH1o78kJeOHZJJyZWuVkxiRx sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=491
+25 main inv_1jgusJeUtINv4OMaTeuq1IqA7I0nfc93Cu sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=473
+26 main inv_15Vfe6GAcgFe4T4Q5A1feGYaeu2ROJFio3 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=471
+27 control inv_14lrM0f7Fw0A2TJPiwft21si9ErTJGerOx sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=453
+28 main inv_1kULcxWZDMlo4bHK5M25AzcTZLhQKaLeml sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=480
+29 main inv_1hS6YRXYS3l23hVXLqUfEK9F39o8SQI1Ba sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=488
+30 main inv_1iKEnNRBeps53WZ5YrPt0chzEbMXLqlF5E sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=511
+31 control inv_10VFnHfi04zm5RTpfCm3k3spcGHGMyFVbT sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=487
+32 main inv_1cORqjGZzZk45NZyE48sJxXMLjbFRN2nVH sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=483
+33 main inv_13rZcpqBFQXv10ex0ETSMCHIpH9Ww004fI sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=488
+34 main inv_1krWu2Ir29mV6iBs8iPk81SYcf3Ob7t4te sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=494
+35 control inv_16SzVMBAnyTG65ufGsv6pf4z9izwrhXzsG sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=410
+36 main inv_1b4H16OmQzjn50CxZsKxBXuy7AlmWamZPj sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=491
+37 main inv_1eZJCgpz4k9g0ARmsSgIze30X6oSc5opZn sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=473
+38 main inv_1dH8ObrkbT772XJ5k51rVr6dIWDnFf6Q0p sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=493
+39 control inv_16RTbpeOVd4V5RGM5X6mYa6FILaOkAbeDv sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=480
+40 main inv_185hLdfvHz6N3DelSSeRYgTh0jJJ0qhPij sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=412
+41 main inv_14ary2SoLWqh1e6qu8tJbMqEulv9rX7Hc8 sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=100 cancelMs=112
+42 main inv_1hsHuZQkRs9Z6I4vizolMprdAfgYb1ODcu sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=467
+43 control inv_173KdrLCHgqd3lewHYJWlpsXsc9Hz7CF2t sig=6 s=7 id=3 -  completed:success attempts=2 delay=60 cancelMs=118
+44 main inv_11Pz6KR9iYyu4aI1ajtwhE8sT1LpGpnaCq sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=473
+45 main inv_1jwV2iPEo1UT6vjcQFtWEcl41QQqtCpDYA sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=196
+46 main inv_15Vfe6GAcgFe1eXVL24jlaZ4ZTxe53cr9F sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=60 cancelMs=241
+47 control inv_16IzLH1PhLj044JY5wapVxhaavRuJIdrB5 sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=301
+48 main inv_14oScyJEhyjE5O1tQL04972HhSnthlZfNw sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=490
+49 main inv_1hNhzcJ5dd4J0QA7Uerv4P5CHCSCHSrrzP sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=509
+50 main inv_11WJB1yF1DA57fgDEwoAmTmJ6uixiaG78P sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=492
+51 control inv_10FF9xzFkIpB5kvlkGx0MojZ5TbfPqYWYa sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=479
+52 main inv_1iPO0XIljT4T1JtoRiVV3qJjccwJhQhOtA sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=481
+53 main inv_11PWESeeBdXL6znm1V6HorB47gU0dsgLSC sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=473
+54 main inv_1jhJqHKI99NP5qTMyOJv474YiNXfA2KVWu sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=484
+55 control inv_1hpfRa45XxhP3a7xfPTSFomZfsOiAqPZHC sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=455
+56 main inv_14s3jYixYLGv10nk2kUR9HpGnVCknlGkGo sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=461
+57 main inv_1fD9R63NEOVs76Dvel9OwIXF9UH7UJiN3n sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=454
+58 main inv_1bHbomleVnKt4qCGETGO2VU5NvTjVKCh6R sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=490
+59 control inv_1jPkZQRmULGf6yt2sB6MMXfV01O4h29dDo sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=512
+60 main inv_1fD9R63NEOVs2qWUAABsc2llRaDeXhikGn sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=184
+61 main inv_1gXZYA2RLtRh4ax3zM2VjPHmOmAcGLjguy sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=60 cancelMs=253
+62 main inv_1jAiVKdRtvV140GjrnFx2KUQ0oJAm0jrBU sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=100 cancelMs=310
+63 control inv_1lOi8eZazWT71ddLzfjNykfa7E2YtbWrPK sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=478
+64 main inv_17wDB0rLI8uj6y0GoEmHduWxZ9LdVdl6kg sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=60 cancelMs=74
+65 main inv_1438o3S0cWOd7I6I9aUetS6M2KM1cCykDX sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=463
+66 main inv_1aXtK5MlEKJ726kgZnnL2LhnHbjZ0Gpfd0 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=501
+67 control inv_160JC4HzAi0c1NRPIVGmjotMdZGBGW3cWP sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=489
+68 main inv_15yw05DQbjlI1LNCSouA7siRlPdYJLClNg sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=490
+69 main inv_11ylUYCUyz8M3q80IZwwOVPGbxcGvPf0wU sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=467
+70 main inv_1fscocI1ucj37HcXxqHIejeqjSZVDV7WYA sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=489
+71 control inv_1aKkBBUFpQf44drc9oOqpdlEONd2iqnBrA sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=465
+72 main inv_1ftZPttqYnwW5rw6vCgCcFnUT64dy9DI12 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=478
+73 main inv_1ixONY5jiwxH10paiUcmirjCcm4RsQp4gs sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=477
+74 main inv_152Ke51pNtYh0WAMtGHXsPtH84MSSzcxU7 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=485
+75 control inv_15NVxgu8fwvX73ZGN41opyARHxpohnjzmu sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=491
+76 main inv_19PMBacPgsWP1rNuzUM2kRpxm4yIsmCL13 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=502
+77 main inv_10SgVi5ChXCL0b4j34yLrrNcHar1EsCjhC sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=490
+78 main inv_13eCnyq5oy003Psxo8ZJ2mqLkjucIn1JGd sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=471
+79 control inv_14A8CWXsaCJA5sdyRja9gUAuits94n9PV2 sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=479
+80 main inv_1glvV7lxqbTV1nUrrtuIETj28E1oCmq5zc sig=9 s=4 id=6 -  completed:success attempts=2 delay=100 cancelMs=1646
+81 main inv_1hbrJgTXuMIS0GVX0Ehq9JRdFWKsUXA7XS sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=495
+82 main inv_1ijjfRfO1vfC7vaFng4116zQA09A31LEZs sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=471
+83 control inv_12KGAjTAcDfI5WdqRyuBpeIxtb7rv5hJOC sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=485
+84 main inv_1dkHI01N4Qbz2goRF2AG2si88HOG03B0f1 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=480
+85 main inv_1hibGI844BUc4D9TnAHOkr5AUrsDuTZQjY sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=448
+86 main inv_16r8nRUMt30q4zaaZO562zmuJDZcl6XEo4 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=454
+87 control inv_1fS1ARPpv6ix5F0VBJrWrMIASfrH6zmkYq sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=485
+88 main inv_11lxHgH2bMpY7q2EhhNnXgfmnqtAdi4Y60 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=462
+89 main inv_1f9hnpVr4Nbn6tzEVXGN5WmbpvIRA2en3m sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=465
+90 main inv_1a1gHANkvSjs6tUQhvt4nqGRNscnYtxRyw sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=475
+91 control inv_1gh6BsVATXX56LLCdmFo0IwU1GqjW2BM4n sig=6 s=7 id=3 -  completed:success attempts=2 delay=60 cancelMs=65
+92 main inv_1a7Y4EuaQ1pj6RdNClAlDYxpBG3OB6SNE9 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=466
+93 main inv_15PJ9CSkTMHO7wgRPLQBSGlivXsM8ziApL sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=136
+94 main inv_1f7iiZ9dpnL95rcx0Qc0JWd68q23GddEew sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=60 cancelMs=212
+95 control inv_16eHTmSgsKti1EGnpEPOMji5jqFDLORtxh sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=298
+96 main inv_1hPmSyMPRbg56Z6mgax17NIZfbBuSycsS3 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=488
+97 main inv_1jgusJeUtINv01P7vHLS4XwUnOThwZsJhQ sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=394
+98 main inv_1jAiVKdRtvV15juuVZtI4IeY0233zeTww8 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=474
+99 control inv_15rlb6YsuX0D2iztIDGNsqDpg83k0aflNp sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=474
+100 main inv_15Vfe6GAcgFe6Nq7FoCfZU6eJuE7oCzGSM sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=486
+101 main inv_1fD9R63NEOVs0EAR3ASO1LmQc5A0aYP5Hx sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=100 cancelMs=105
+102 main inv_11ylUYCUyz8M1aIQouc3hSBhv2Mf8geqHh sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=473
+103 control inv_146Xd8TPQB2r47YuSEMQzeoVhYnxz8pp4z sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=483
+104 main inv_1fuK1iqtxUCN4elNOMvm5mheYLxUj6hl6h sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=491
+105 main inv_16r8nRUMt30q5ozVj43PT8XDU2MmGTCpkM sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=484
+106 main inv_11APJ6ev8HN267emICvumelNhFyFY9QBZW sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=459
+107 control inv_1aleDFEO6MVA5usJo6vgg5c9AYj2qssmSi sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=483
+108 main inv_1k5mNmRmGQXo7qJQCmankbJkV0rVO4qfM0 sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=25
+109 main inv_17EQZdhDvPHF2U6Xdhz1dlZtR7d8bTZuIF sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=477
+110 main inv_1e2djmfbLtOU1ycYjQMXrCKGJ9PQJ8m2Ki sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=490
+111 control inv_17TzwVI1RX3v6AgHMwpQQF0t1wbGPLUDOu sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=492
+112 main inv_11lxHgH2bMpY3VAPvcPG8zvK9sPepkfggp sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=478
+113 main inv_171VeEE1b0V8321lzIwT2LPMjumVmm5jtj sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=480
+114 main inv_13VgB2kSQDJI1RbcefMEUcSWwKEWhkle8D sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=474
+115 control inv_1fLslJiRAiDz4CEwfM9DWO22IWSanP1tZP sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=451
+116 main inv_1j2tfpe20HE456qdp6NBAya35uK8zmwiOg sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=487
+117 main inv_1dKm0Dloi0nP5Zd2dO6myOV9Fut6AgDBUY sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=478
+118 main inv_1lb4MLQtNFeO7E80BKdPnY2veOTpIDAwlO sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=478
+119 control inv_1aRHowfUQmIm0C7w0fcxEacL34U55g9Hjq sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=480
+120 main inv_13OiwRpp0bxd7E0i2Lzgj6WXlxJZyRSRMq sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=473
+121 main inv_1bUYBc1leEgg4YzMmYYnXxJ7D8m8kSp9Yh sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=468
+122 main inv_1et1dG0dlOYU0xDPP1rmLPn2OI2FqbsXqT sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=476
+123 control inv_1kdtpwyD0ANU7vpsz8TSOr3nZvOBs8JB9r sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=456
+124 main inv_18RSFcktyzUX6tpQVJ6X1UohvOXFJgfdhT sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=468
+125 main inv_1hpfRa45XxhP63RcORL0FKbAjfnBwJ8E6p sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=472
+126 main inv_1iLRxCt7pAC02covtDvnelYZGCo1zUMXKF sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=485
+127 control inv_18LzT0tzxQhK4Bg3tzVuWKbd2zxyblTp7P sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=481
+128 main inv_1kRoToYaF0XK3jlgPtSN4AdKcEc0Jo7qGG sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=489
+129 main inv_17mR3OSmREPj4n4BRYMF0WRAhpARkzzpdX sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=495
+130 main inv_1kw6hg8JW39c4Qbjc3PHhrJ0PIfFlsPOj7 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=484
+131 control inv_1bP9q6l1DN2939R390pFdICOmEBYM8Im84 sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=500
+132 main inv_1jPkZQRmULGf3cNwk7ZVEVTM8oBUycWmvh sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=471
+133 main inv_1lfCCVfcfk8V75OeG974mSMi8WpzjqKZqP sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=504
+134 main inv_15N8vEJqGPfE6dqR2vAMmbMerKPNgY9FPz sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=476
+135 control inv_17n968rFSQqL1Yk0I7SSjH0TqnI0rE7NxF sig=6 s=7 id=3 -  completed:success attempts=2 delay=20 cancelMs=88
+136 main inv_15hKqKtS0RrH3xIEN25OWeHs6rxuUsyyd1 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=503
+137 main inv_124aE4WbXvbm7hWGjbgQu4GN8IcgZISk1p sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=500
+138 main inv_114MHfIF7Q9B0nRpHC0T60awOYBL03d330 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=480
+139 control inv_15PJ9CSkTMHO3Bn1s8tPoZp7ZAGhhsuYml sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=469
+140 main inv_1bxxHtcLkvrA4CBxNfvIz4oZ4Fufi7qr5l sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=471
+141 main inv_1fDhRC8n38lG5GZR3qg1haerq81vpA20AL sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=26
+142 main inv_1dkHI01N4Qbz1bk3WyofhJuG8MRf6J1Eeo sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=462
+143 control inv_1gd8Di4PuKeT0ZA6JF0jUdetIp1ysQSyTa sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=482
+144 main inv_18BTQqEmFeWu3x9gwlYtPggKqGB2jOZ2KD sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=26
+145 main inv_1a5F8Ci5oJFX2LNVVyNguKKwkAIBrL8T6r sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=461
+146 main inv_1dKm0Dloi0nP3p6Td9XAmmUR5y6hW5Kolf sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=490
+147 control inv_11587AeD59BM5FawwBtThyAEpIMdd8ZdfE sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=479
+148 main inv_14pCK8sfqGBR1s8EYKCygpDIYMWVR4jVcP sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=472
+149 main inv_1kdtpwyD0ANU00JWHqpPCpo1GZPgtMV4t8 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=487
+150 main inv_1dd0mhslKfsN5eCbxX7arNRdfUdhry4gQd sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=458
+151 control inv_13XsVMdxPSnV3quMGLvJM6rWSEi8H1rL27 sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=483
+152 main inv_1f5bssrKe1jZ0E28LSUCI6qGaHSateccWV sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=490
+153 main inv_1krWu2Ir29mV3AYeIhPgb9NqABauJwMeNK sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=477
+154 main inv_11PWESeeBdXL3VE8u95gpTOBZN66qfaJHC sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=464
+155 control inv_11q4r7e7m7Dt3MB4g9ZJ4XEBRmA2VuAHko sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=469
+156 main inv_1cX16mAHTe2m000zBWGK4Lkk33liBAieLF sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=455
+157 main inv_1e9DlkjjLeHa5BPMG9fDsGNwkRgmzmvTHo sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=486
+158 main inv_1iOjmTMqK8A33EuWWjyOOJF5Fy54wHhY9R sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=473
+159 control inv_13PBOCSu70qP2xSlsflLKCBmap4OGZNWFL sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=485
+160 main inv_1k524hob2Atd3TCMxx2hhrjVyorCIe47xs sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=476
+161 main inv_1cWwAP73VHu76ZIyjGVEI9nDy3TovzB7VR sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=489
+162 main inv_1igOi7FlbROR4LYsTd65NzXZAc5DRih9mD sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=488
+163 control inv_10thhdCr9nJE3viW6p4ziOU0hHywxLm8qN sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=484
+164 main inv_1ao4MocZmv3j7iG43G9OJP93JiwDVXKzFh sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=481
+165 main inv_18e3kcFc8uqC4ovDp11itSHwxy7qoeUY5W sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=487
+166 main inv_1asEYZ9JlAUJ5CeyijSHm5b7MIofh2LdmS sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=488
+167 control inv_1ewxcuYbkC9W2D5kx21SBjK0trDkmKoSCw sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=490
+168 main inv_15AAsMd32vzS2jB5c5SkGDiSvmF6E32sQd sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=104
+169 main inv_1kohIqXLkR8Y2e4AxR4eW8k9gA1cqJpfdB sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=499
+170 main inv_1iym2uOaFKqt6PIgxRhwBSjfVuaBYuCuPT sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=487
+171 control inv_1fgmW3nqaRtN2pNWYwwPPxl4qrAq9vKQNL sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=474
+172 main inv_1eAFPwGYfWuw0s0Cm44eChru9aeuJkCZ8e sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=476
+173 main inv_1kILQxnaAGBc6IQ4Z26Ht5x9MPVjKjFqKo sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=466
+174 main inv_1a15vCmOlJSr3KDuDniYoex1APiC5qlE8r sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=490
+175 control inv_1fKSlTyMgvm10ugx68f2cuBsSawBAfoXvJ sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=466
+176 main inv_1bz50Fa3ifbX5zr0xsTPT03dM8vvfKRKau sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=437
+177 main inv_10aabQdO2ZvY6rmKES6UC1uQch1kQJEHbH sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=489
+178 main inv_18miLC8uf3yY4pDvWP5obRRG5Ils0zlckU sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=482
+179 control inv_1bz50Fa3ifbX3dEAm14aq2c2uXhDrvBqhy sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=492
+180 main inv_18e3kcFc8uqC04TztGMdtwBq4qNXn8EcVb sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=483
+181 main inv_1dz0xJ54MpEs6arj4c034rONNt1eADEJts sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=443
+182 main inv_1bI7cqoc6YaW4W8n2kLlraGAMRJNDDpzCd sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=489
+183 control inv_12t8iKEcXaar6NMw4PrQJj4J0wuTXS5Pp6 sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=499
+184 main inv_1ihmmDbIeNkA2lZTVUyZuOk2zvcDZSE5xr sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=458
+185 main inv_17ZP5y7cNLmr40iR5fasU3DDpK5n9MvV61 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=486
+186 main inv_1dazyQUXlMRy39fJ1jYQwbjpxi1gh51yzW sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=20 cancelMs=108
+187 control inv_1gd8Di4PuKeT5woLpEBA87fc00GEs3zzqc sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=477
+188 main inv_17wDB0rLI8uj1HAtwkk7OmBxxgwyyTXOI2 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=472
+189 main inv_185NCHkiFvwe2jYWHGyixE06CaFjYz3kCH sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=480
+190 main inv_1426fPNObJjx1HZnoU2HUB5EFMy7yy5JyY sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=484
+191 control inv_16JOiyLobWQg5Nh8a8kcdM1Iw7FBRg33SX sig=7 s=6 id=3 -  completed:success attempts=2 delay=100 cancelMs=488
+192 main inv_1jL4JyheETN96OPY2WlmP9XEDyoYF4El36 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=482
+193 main inv_1hPmSyMPRbg54IqPWuFsOSgqOeOdVq1AE8 sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=477
+194 main inv_1gh6BsVATXX5017Ruq304SamrNsozQVFAc sig=4 s=5 id=7 HAZARD 570x3 stuck:ready attempts=4 delay=100 cancelMs=107
+195 control inv_146Xd8TPQB2r1RlYEuSxEAGoc6bWXJ7OW8 sig=7 s=6 id=3 -  completed:success attempts=2 delay=20 cancelMs=457
+196 main inv_12Na6XZOwlyL5jyVns9xzQFwkMTgwyymim sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=60 cancelMs=493
+197 main inv_17Ee42MlCGoM7Am0IHAQJPATaih6k8GM4K sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=100 cancelMs=483
+198 main inv_19cKuGP9TzDF50MZEVIJJ0QwNvCzCSvNEp sig=5 s=4 id=7 cancel<id  completed:success attempts=2 delay=20 cancelMs=460
+199 control inv_19mwzFUJKeKp0wpneepHunoIatUKkVblkT sig=7 s=6 id=3 -  completed:success attempts=2 delay=60 cancelMs=487
+done: mains=150 hazards=21
+variant baseline; S_MS=300 CANCEL_DELAYS=20,60,100; server: restate-server 1.8.1; node v26.6.0; started 2026-12-12T03:26:17Z
+./run.sh: line 26: p_admin: unbound variable
+exit 1
+== note: run.sh was edited while this run was in progress, so its tail misfired; summary regenerated by hand with: node summarize.mjs out-baseline
+| group | invocations | 570 seen | final status | attempts | effect count | live = replay |
+|---|---|---|---|---|---|---|
+| main, hazard (cancel < s < id) | 21 | 21 | {"stuck:ready":21} | {"4":21} | {"0":1,"1":20} | 0/21 |
+| main, cancel < id, s first | 128 | 0 | {"completed:success":128} | {"2":128} | {"0":4,"1":124} | 128/128 |
+| main, id < cancel | 1 | 0 | {"completed:success":1} | {"2":1} | {"1":1} | 1/1 |
+| control (id < cancel) | 50 | 0 | {"completed:success":50} | {"2":50} | {"1":50} | 50/50 |
+
+controls with cancel before id: 0
+
+traces (live => last replay), by group:
+  21 x main hazard :: race1 resolved:sleep | await2 rejected:CancelledError:409:Cancelled  =>  (none)
+  128 x main cancel<id :: race1 resolved:sleep | await2 rejected:CancelledError:409:Cancelled  =>  race1 resolved:sleep | await2 rejected:CancelledError:409:Cancelled
+  44 x control :: race1 resolved:sleep | await2 rejected:CancelledError:409:Cancelled  =>  race1 resolved:sleep | await2 rejected:CancelledError:409:Cancelled
+  6 x control :: race1 rejected:CancelledError:409:Cancelled | await2 resolved:sleep  =>  race1 rejected:CancelledError:409:Cancelled | await2 resolved:sleep
+  1 x main :: race1 resolved:sleep | await2 resolved:sleep  =>  race1 resolved:sleep | await2 resolved:sleep
+
+journal shapes:
+  6 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:Call, N:CallInvocationId, C:Sleep, C:SendSignal, N:Sleep, N:Call
+  84 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Sleep, N:Signal, C:Call, N:CallInvocationId, C:Sleep, C:SendSignal, N:Call, N:Sleep, C:Output
+  35 x control: C:Input, C:Sleep, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, N:Sleep, N:Signal, C:Sleep, C:SendSignal, N:Call, N:Sleep, C:Output
+  42 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Sleep, N:Signal, C:Call, N:CallInvocationId, C:Sleep, C:SendSignal, N:Sleep, N:Call, C:Output
+  15 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:Call, N:CallInvocationId, C:Sleep, C:SendSignal, N:Call, N:Sleep
+  9 x control: C:Input, C:Sleep, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, N:Sleep, N:Signal, C:Sleep, C:SendSignal, N:Sleep, N:Call, C:Output
+  5 x control: C:Input, C:Sleep, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:SendSignal, C:Sleep, N:Call, N:Sleep, C:Output
+  2 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Sleep, N:Signal, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, C:SendSignal, N:Call, C:Output
+  1 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Sleep, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, N:Signal, C:Output
+  1 x control: C:Input, C:Sleep, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:SendSignal, C:Sleep, N:Sleep, N:Call, C:Output
