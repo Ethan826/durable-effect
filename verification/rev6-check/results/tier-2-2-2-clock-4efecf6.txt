@@ -1,0 +1,6 @@
+# node tier.mjs 2 2 2 8 2000000 clock, at 4efecf6, 2026-12-11, local (macOS arm64, Node v26.6.0)
+== tier clock, bounds {"fibers":2,"statements":2,"ops":2}: 299 programs, 1400994 nodes, 5239035 leaves, 310 s on 8 workers
+over the node cap: 0
+boundaries: {"end:ended":2962713,"end:killed":998529,"end:crashed":2962713,"cancel:duringSample":1912774,"cancel:twice":3622466,"end:suspended":1006119,"run:retained":5156718,"run:unstartedRetained":5156718,"end:output":1423470,"closing:wait":4948140,"outcome:success":1410798,"cancel:afterRootExit":4173534,"replay":4321512,"outcome:terminal":3375,"sleep:overlap":720,"outcome:cancelled":9117,"end:retry":225,"sleep:chain":12159,"violation:refusedAtClosing":180,"outcome:defect":180,"uninterruptible:issued":180}
+TIER PASSES
+searched 299 representatives for 299 programs
