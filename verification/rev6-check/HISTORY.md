@@ -156,8 +156,11 @@ IssueCause =
   | { by: "sample",   turn: TurnRef }             // the turn's own clock sample (§4); fiber null
   | { by: "release",  turn: TurnRef }             // the executor's cancel of a call whose id had
                                                   // arrived, owed when its fiber released it (§3)
-  | { by: "id",       entryIdx: number }          // owed because the race consumed invocation
+    | { by: "id",       entryIdx: number }          // owed because the race consumed invocation
                                                   // id entry entryIdx (§3, M3, M10)
+  | { by: "link",     prev: number }              // the next link of a sleep longer than 2 ms,
+                                                  // issued when the previous link, command
+                                                  // `prev`, completed; fiber: the sleep's owner
 ```
 
 `fiber` is the fiber id. Ticks are integers; the environment advances them.
@@ -186,16 +189,28 @@ Terms:
   checker has no input that produces one (S5 is excluded there). `H` rejects every
   `violation` of kind `foreign`, so no rule below has to say what happens after one. If a
   later tier adds foreign resumes, this file is revised first.
-- Local turns. Closing begins with a `turn` event of cause "local" (§3: a local cause is "a
-  foreign resume or interruption reaching the guard, or a closing step"). Closing has exactly
-  one local turn, at its start, and it is the only `turn local` in an attempt.
-  Its later work, such as a cancel owed when an id arrives during closing, lies outside every
-  turn.
+- Closing. Closing is latched at `rootExit` or at the attempt's first `violation`, whichever
+  comes first (X6.1): from then on no result is delivered, no durable start is allowed and no
+  turn is taken from the cause queue. The rest of the latching turn's work still runs, and it
+  can hold other fibers' events, such as a daemon's `clock`, `draw` or refused start. Closing's
+  own steps begin later, with a `turn` event of cause "local" (§3: a local cause is "a foreign
+  resume or interruption reaching the guard, or a closing step"). In that turn's work closing
+  interrupts, with cause `closing`, every fiber that has not ended: after `rootExit` only
+  daemons remain; after a violation any fiber may. Closing has exactly one local turn, and it
+  is the only `turn local` in an attempt. Its later work, such as a cancel owed when an id
+  arrives during closing, lies outside every turn.
+- Sleep links. A `sleep` whose `ms` is more than 2 is issued as links of at most 2 ms that add
+  up to its `ms` (3 is issued as 2, then 1). The first link is the sleep's `{ by: "fiber" }`
+  issue. The completion of a link before the last gets a journal turn that delivers nothing;
+  in that turn's work the next link is issued with cause `{ by: "link", prev }`, where `prev`
+  is the cmdIdx of the link that completed. The last link's completion is the sleep's result.
+  Each link is a command of the same operation.
 - Journal turns. A journal turn's cause entry is a `cancel` entry or a `notif` of an
   operation's command whose value is not an `invocationId` and that is not a retained run's
   result. A retained run is a run its owner released, with any cause, before its result was
   consumed (§3, M15). A sample's result, a deadline sleep's completion and a retained run's
-  result get no turn (C21). No "first" or "journal" turn begins after `rootExit` (C30, §8).
+  result get no turn (C21). No "first" or "journal" turn begins once closing is latched (X6.1,
+  C30, §8).
 - Ends. The attempt ends at its `End`, of any kind: `output`, `suspended`, `ended`, `crashed`,
   `killed` or `retry`, a mismatch included. An end with detail "mismatch" is one only if the
   attempt's last `issue` has a cmdIdx below the length of `journalIn` and a `cmd` different
@@ -241,8 +256,10 @@ Terms:
   Effect interrupts the root's children and waits for them first (§5), so the root's "exit"
   releases can come in an earlier turn than `rootExit`. A cancel can be consumed in that
   interval, and its turn is K1 (C30 absorbs a cancel only once the root's exit has been
-  reported). K1 then interrupts the root all the same (the owner's ruling of 2026-12-12). The root holds nothing by
-  then, so that interrupt releases nothing.
+  reported). K1 then interrupts nothing: the root's body has ended, so its result is fixed, as
+  in Effect, and the invocation reports the root's own outcome (C30, F16; the owner's ruling
+  of 2026-12-12). The history shows that the body has ended by an `exit` interrupt of a child
+  before K1, which the root's body end always gives when the root still has a running child.
 - K1. The first turn in the attempt whose cause is a `cancel` entry.
 - Compensation. A `send` issued by handler code of any fiber, daemon fibers included, in K1's
   work or a later turn's (§5: "'After the first cancellation' below means from that turn on").
@@ -259,12 +276,13 @@ Terms:
 What the executor owes, by §3:
 
 - When the race consumes the first id of call or send c, with c's owner F, outside the freeze:
-  - if c is a send that F still holds, and `rootExit` has not been emitted: the attach
+    - if c is a send that F still holds, and closing has not been latched: the attach
     `{ c: "attach", op, target: key }`, with c's op and key, fiber F (M3);
   - else if F released c, c has not completed, and c is a call or a send that is not a
     compensation: `{ c: "cancelCall", target: c, by: "executor" }`, fiber null;
   - otherwise nothing (M10, C27; a call that has completed is not cancelled; an id that
-    arrives after `rootExit` for a send whose fiber still holds it owes nothing, by S11).
+    arrives once closing is latched, for a send whose fiber still holds it, owes nothing, by
+    S11).
   The owed command is the next trace event after that `consume`, apart from `done` events, and
   has cause `{ by: "id", entryIdx }`. Only the attempt stopping (Terms) directly after the
   `consume`, again apart from `done` events, excuses its absence.
@@ -276,7 +294,7 @@ What the executor owes, by §3:
 - At an `output` end: every call, and every send that is not a compensation, that its owner
   released in the attempt and that has not completed has its id recorded and an executor
   cancelCall for it issued in the attempt (S15, S23, §7.7).
-- Interim, until the owner rules on daemons blocked at closing: no cancel is owed for a call or send that
+- Interim, until the owner rules on fibers blocked at closing: no cancel is owed for a call or send that
   a daemon still holds at closing because an `uninterruptible` region or an `ensuring`
   finalizer keeps it from releasing it. This departs from C13's literal text ("Closing cancels
   the calls of the fibers it interrupts") and from S23's "and its calls cancelled". A model that
@@ -296,19 +314,24 @@ What each field must agree with. Each rule ends with what `H` compares the field
   issues none (C14, C19). Every `clock`, `draw` and `rootExit`, and every `abort` with cause
   `interrupt`, lies within some turn's work, closing's local turn included: handler code runs
   only there, and these events have no `turn` field to name one. Every journal turn's cause
-  entry, and the absence of first or journal turns after `rootExit`, are as Terms says. An
-  attempt that ends `output` has a `rootExit`, and closing's `turn local` after it. No
+  entry, and the absence of first or journal turns once closing is latched, are as Terms says.
+  An attempt that ends `output` has closing's `turn local`, after its `rootExit` or its first
+  `violation`. A `{ by: "link" }` issue lies in the work of the journal turn whose entry is the
+  completion of command `prev`. No
   `violation` of kind `foreign` occurs (Terms).
   Compared against: the `turn`, `sample` and `consume` events, the journal, `rootExit` and the
   attempt's end.
 - H2, who issued it. A `{ by: "fiber" }` issue has a fiber that is not null, and its command
   matches a statement in that fiber's body with the same op, statements inside an
   `uninterruptible` body and inside both the body and the finalizer of an `ensuring` included:
-  `run` for a run, `sleep` with the statement's `ms` for a sleep, `call` or `send` for a call.
-  Each statement's command is issued at most once per attempt. A `{ by: "deadline" }` issue is
+  `run` for a run, `sleep` with the statement's `ms` for a sleep (with the first link's `ms`
+  if the sleep is linked), `call` or `send` for a call. Each statement's command is issued at
+  most once per attempt. A `{ by: "link" }` issue is a `sleep` of the same op and fiber as
+  command `prev`, with the next link's `ms` (Terms, "Sleep links"). A `{ by: "deadline" }` issue is
   `{ c: "sleep", op: "deadline" }` whose `ms` equals the run statement's `deadline`, its `run`
-  names the issue of a run whose statement declares a deadline, and each such run has exactly
-  one, subject to Terms' "Obligations inside a turn". de-19 confirms that `ms` equals
+  names the issue of a run whose statement declares a deadline, and each such run that is
+  issued has exactly one (a run refused before it is issued, such as one whose deadline is at
+  least the inactivity limit, has neither), subject to Terms' "Obligations inside a turn". de-19 confirms that `ms` equals
   `deadline`. A `{ by: "sample" }` issue is `{ c: "run", op: "sample" }`
   with fiber null. No cause `fiber` issues an attach or a cancelCall. Compared against: the
   program text.
@@ -335,30 +358,31 @@ What each field must agree with. Each rule ends with what `H` compares the field
     finalizers uninterruptibly, and cause `interrupt` releases only the operations of the
     statement the fiber is suspended at (Terms, "Releases").
   - Cause `exit`: after it, the attempt has no `deliver`, `interrupt`, `release`, `issue`,
-    `clock` or `draw` whose `fiber` field names that fiber, except other `exit` releases and,
-    for the root, K1's `interrupt` with cause `cancel` (the owner's ruling of 2026-12-12). An `issue` names the fiber
+    `clock` or `draw` whose `fiber` field names that fiber, except other `exit` releases. An `issue` names the fiber
     through its `fiber` field, so a deadline sleep counts for its run's fiber. H1, not this rule,
-    requires a `rootExit` at an `output` end.
+    says what an `output` end needs.
   - When a fiber whose body contains no `uninterruptible` and no `ensuring` is interrupted
     (Terms), every operation it holds is released in the same turn's work: the ones it was
     suspended at with cause `interrupt`, the rest with cause `exit`.
-  - At an `output` end, every operation owned by the root or by a non-daemon fiber has been
-    delivered or released. Daemon fibers are exempt (S6 lets closing end with a daemon still
-    blocked; what closing owes such a daemon is an open question for the owner).
+    - At an `output` end with no `violation`, every operation owned by the root or by a
+    non-daemon fiber has been delivered or released. Daemon fibers are exempt (S6 lets closing
+    end with a daemon still blocked; what closing owes such a daemon is an open question for
+    the owner). A fiber still blocked in a region at closing makes the Output a Defect with
+    detail "live", even when `rootExit` reported success.
   Compared against: the owner, from `issue`; earlier `interrupt` and `deliver` events; the
   program's `race`, `uninterruptible` and `ensuring` statements and its `daemon` flags; K1;
   `rootExit`; the end kind.
 - H5, interrupt causes. Every cause is constrained.
-  - `cancel`: the root, in K1's work; at most one in an attempt. It may come after a child's
-    `exit` interrupt and after the root's own `exit` releases, when the cancel was consumed
-    while the root waited for its children (the owner's ruling of 2026-12-12).
+    - `cancel`: the root, in K1's work; at most one in an attempt; never after an `exit`
+    interrupt in the attempt (Terms, "Releases").
   - `exit`: a non-root, non-daemon fiber, at most once per attempt. After it, no event whose
-    `fiber` field is "f0" follows, other than a `release` with cause `exit` and K1's
-    `interrupt` with cause `cancel`. `rootExit`, events whose `fiber` is null (such as the
+    `fiber` field is "f0" follows, other than a `release` with cause `exit`.
+    `rootExit`, events whose `fiber` is null (such as the
     cancels owed by the root's releases) and events with no `fiber` field (such as `abort`
     events of the root's runs) don't count.
-  - `closing`: a daemon fiber, in closing's local turn's work. Every daemon fiber that holds an
-    operation when `rootExit` is emitted is interrupted so, once, subject to Terms'
+    - `closing`: a fiber that has not ended, in closing's local turn's work: a daemon, or, when
+    a violation latched closing, any fiber. Every fiber that holds an operation at closing's
+    `turn` event is interrupted so, once, subject to Terms'
     "Obligations inside a turn" and to the attempt stopping (Terms) before closing's `turn`
     event (C13, S23: every live fiber is interrupted at closing).
   - `race`: earlier in the attempt, that fiber was delivered an operation of one of its `race`
@@ -370,28 +394,24 @@ What each field must agree with. Each rule ends with what `H` compares the field
     is written as a `race`.
   Compared against: K1, from the `turn` events and the journal; the program's `daemon` flags
   and `race` statements; `rootExit`; closing's `turn` event; the root's later events; which
-  operations each daemon holds at `rootExit`, from `issue`, `deliver` and `release` events
+  operations each fiber holds at closing's `turn` event, from `issue`, `deliver` and `release` events
   (H4).
 - H6, deliveries. Apart from closing's refused start (below), a `deliver` lies in a
   "journal" turn N, carries entry N's value, names the
   operation of the command entry N belongs to (the send's op for an attach's result), and names
   that operation's holder. A turn delivers at most once (S4). A journal turn whose entry is a
-  non-id `notif`, once its sample is applied, delivers that entry, subject to Terms'
+  non-id `notif`, once its sample is applied, delivers that entry, unless the entry completes a
+  sleep link before the last (Terms, "Sleep links"), subject to Terms'
   "Obligations inside a turn" (M1: a result whose fiber stopped awaiting it gets no turn). A turn
   whose entry is a `cancel` delivers nothing.
   Closing's refused start (§8, C8): handler code that starts a durable operation during
-  closing is refused. The history shows a `violation` of kind `refusedAtClosing` in closing's
-  work, and no `issue` for that statement. The model may also show the defect reaching the
-  fiber as a `deliver`. If it does, that `deliver` names turn "local", lies in the same local
-  turn's work after the `violation`, before any other event of that fiber, and names the fiber
-  and the op of a statement in that fiber's body that has no `issue` in the attempt. It is
-  exempt from the journal-turn, entry and holder rules above and from H7. `H` checks its place
-  and its op, not its value, which is the defect as the model writes it.
+  closing is refused. The history shows a `violation` of kind `refusedAtClosing`, either in
+  closing's work or in the latching turn's work after closing was latched, with no `issue` for
+  that statement and no `deliver` of the defect.
   Compared against: entry N's value and `of` in the journal; the owner; for a refused start,
-  the `violation` event, the program text and the attempt's `issue` events.
-- H7, order. No `issue`, `release` or `deliver` names an operation whose `issue` comes later
-  in the attempt, apart from the refused start's `deliver` in H6. Compared against: trace
-  order.
+  the `violation` event, the latch and the attempt's `issue` events.
+- H7, order. No `issue`, `release` or `deliver` names an operation whose first `issue` comes
+  later in the attempt. Compared against: trace order.
 
 ## Effects
 
