@@ -338,9 +338,10 @@ What each field must agree with. Each rule ends with what `H` compares the field
 - H3, owed and only owed. A `{ by: "id" }` or `{ by: "release" }` issue is exactly what the
   rules above owe, in the place they say, with the fiber they say. Every command owed is
   issued once, and the `output` rule holds. Every executor cancelCall and every attach has one
-  of these two causes. Its entryIdx names a consumed `notif` with an `invocationId` value, of a
-  `call` or `send` issued in this attempt, and is the first such `notif` for that command. No
-  `notif` whose `of` names a `send` has a value other than an `invocationId`. In a mismatch
+  of these two causes. An `{ by: "id" }` issue's entryIdx names a consumed `notif` with an
+  `invocationId` value, of a `call` or `send` issued in this attempt, and is the first such
+  `notif` for that command. No `notif` whose `of` names a `send` has a value other than an
+  `invocationId`. In a mismatch
   attempt the last issue is judged on its own `cmd` like any other. Compared against: the
   journal's id entries, result entries and command contents (op and key), the order of
   `consume` events, `release` events (held to H4), K1 and `rootExit`. `H` computes what is
@@ -368,7 +369,9 @@ What each field must agree with. Each rule ends with what `H` compares the field
     non-daemon fiber has been delivered or released. Daemon fibers are exempt (S6 lets closing
     end with a daemon still blocked; what closing owes such a daemon is an open question for
     the owner). A fiber still blocked in a region at closing makes the Output a Defect with
-    detail "live", even when `rootExit` reported success.
+    detail "live", even when `rootExit` reported success. `H` does not check that detail: no
+    event records a fiber entering or leaving a region, so a history cannot show that a fiber
+    is blocked in one.
   Compared against: the owner, from `issue`; earlier `interrupt` and `deliver` events; the
   program's `race`, `uninterruptible` and `ensuring` statements and its `daemon` flags; K1;
   `rootExit`; the end kind.
@@ -396,8 +399,7 @@ What each field must agree with. Each rule ends with what `H` compares the field
   and `race` statements; `rootExit`; closing's `turn` event; the root's later events; which
   operations each fiber holds at closing's `turn` event, from `issue`, `deliver` and `release` events
   (H4).
-- H6, deliveries. Apart from closing's refused start (below), a `deliver` lies in a
-  "journal" turn N, carries entry N's value, names the
+- H6, deliveries. A `deliver` lies in a "journal" turn N, carries entry N's value, names the
   operation of the command entry N belongs to (the send's op for an attach's result), and names
   that operation's holder. A turn delivers at most once (S4). A journal turn whose entry is a
   non-id `notif`, once its sample is applied, delivers that entry, unless the entry completes a
@@ -407,7 +409,8 @@ What each field must agree with. Each rule ends with what `H` compares the field
   Closing's refused start (§8, C8): handler code that starts a durable operation during
   closing is refused. The history shows a `violation` of kind `refusedAtClosing`, either in
   closing's work or in the latching turn's work after closing was latched, with no `issue` for
-  that statement and no `deliver` of the defect.
+  that statement and no `deliver` of the defect. The `violation` has no fiber or operation
+  field, so `H` checks only its position and cannot tell which statement was refused.
   Compared against: entry N's value and `of` in the journal; the owner; for a refused start,
   the `violation` event, the latch and the attempt's `issue` events.
 - H7, order. No `issue`, `release` or `deliver` names an operation whose first `issue` comes
