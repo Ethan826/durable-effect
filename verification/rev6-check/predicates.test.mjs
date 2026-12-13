@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { predicates, pairPredicates, boundaries } from './predicates.mjs';
+import * as predicatesModule from './predicates.mjs';
 
 // ------------------------------------------------------------ builders
 
@@ -19,24 +20,56 @@ const X = () => ({ e: 'cancel' });
 const O = (kind) => ({ e: 'output', outcome: { kind } });
 const CC = (target, by) => ({ e: 'cmd', cmd: { c: 'cancelCall', target, by } });
 
+// The recorded causes (HISTORY.md, "Why each event happened"). Every field
+// in every hand-built history below is written by hand from the contract's
+// rules; no helper fills one in from an event's position.
+const byF = (turn) => ({ by: 'fiber', turn });
+const byS = (turn) => ({ by: 'sample', turn });
+const byId = (entryIdx) => ({ by: 'id', entryIdx });
+const byR = (turn) => ({ by: 'release', turn });
+const byD = (run) => ({ by: 'deadline', run });
+const byL = (prev) => ({ by: 'link', prev });
+// Adds a field only when it is given, so a fixture can leave one out.
+const withField = (e, key, value) =>
+  (value === undefined ? e : { ...e, [key]: value });
+
+const issue = (cmdIdx, fiber = 'f0', cause = undefined) =>
+  withField({ t: 'issue', fiber, cmdIdx }, 'cause', cause);
+
 const T = {
   turn: (cause, entryIdx) =>
     (entryIdx === undefined ? { t: 'turn', cause } : { t: 'turn', cause, entryIdx }),
-  release: (op, cause, fiber = 'f0') => ({ t: 'release', fiber, op, cause }),
+  release: (op, cause, turn, fiber = 'f0') =>
+    withField({ t: 'release', fiber, op, cause }, 'turn', turn),
   wrapper: (op, cmdIdx) => ({ t: 'wrapper', op, cmdIdx }),
   enter: (op, cmdIdx) => ({ t: 'enter', op, cmdIdx }),
   refuse: (op, cmdIdx) => ({ t: 'refuse', op, cmdIdx }),
   done: (op, cmdIdx, outcome) => ({ t: 'done', op, cmdIdx, outcome }),
   settle: (op, cmdIdx, outcome) => ({ t: 'settle', op, cmdIdx, outcome }),
   propose: (op, cmdIdx, outcome) => ({ t: 'propose', op, cmdIdx, outcome }),
-  issue: (cmdIdx, fiber = 'f0') => ({ t: 'issue', fiber, cmdIdx }),
+  issue,
+  // Handler code of `fiber` started the operation in turn `turn`.
+  fi: (cmdIdx, turn, fiber = 'f0') => issue(cmdIdx, fiber, byF(turn)),
+  // A turn's own clock sample.
+  si: (cmdIdx, turn) => issue(cmdIdx, null, byS(turn)),
+  // Owed when the race consumed id entry `entryIdx`: the executor's cancel
+  // (fiber null) or an attach for the send's fiber.
+  ii: (cmdIdx, entryIdx, fiber = null) => issue(cmdIdx, fiber, byId(entryIdx)),
+  // The executor's cancel owed by a release in turn `turn`.
+  ri: (cmdIdx, turn) => issue(cmdIdx, null, byR(turn)),
+  // The deadline sleep of the run issued as command `run`.
+  di: (cmdIdx, run, fiber = 'f0') => issue(cmdIdx, fiber, byD(run)),
+  // The next link of a sleep, after link `prev` completed.
+  li: (cmdIdx, prev, fiber = 'f0') => issue(cmdIdx, fiber, byL(prev)),
   sdkIssue: (cmdIdx, target, signalIdx) => ({ t: 'sdkIssue', cmdIdx,
     cmd: { c: 'cancelCall', target, by: 'sdk' }, signalIdx }),
   consume: (entryIdx) => ({ t: 'consume', entryIdx }),
   sample: (cmdIdx, reading, trueTime = reading) =>
     ({ t: 'sample', cmdIdx, reading, trueTime }),
-  deliver: (op, value, fiber = 'f0') => ({ t: 'deliver', fiber, op, value }),
-  interrupt: (fiber, cause) => ({ t: 'interrupt', fiber, cause }),
+  deliver: (op, value, turn, fiber = 'f0') =>
+    withField({ t: 'deliver', fiber, op, value }, 'turn', turn),
+  interrupt: (fiber, cause, turn) =>
+    withField({ t: 'interrupt', fiber, cause }, 'turn', turn),
   abort: (op, cause) => ({ t: 'abort', op, cause }),
   clock: (L, fiber = 'f0') => ({ t: 'clock', fiber, L }),
   draw: (value, fiber = 'f0') => ({ t: 'draw', fiber, value }),
@@ -48,12 +81,15 @@ const T = {
 
 // The first turn: its sample command at sIdx, its result at nIdx.
 const first = (sIdx = 0, nIdx = 1, reading = 0, tt = reading) => [
-  T.turn('first'), T.issue(sIdx), T.consume(nIdx), T.sample(sIdx, reading, tt)];
+  T.turn('first'), T.si(sIdx, 'first'), T.consume(nIdx),
+  T.sample(sIdx, reading, tt)];
 // A journal turn's opening for the cause at journal index `cause`: turn, its
 // sample issued and applied.
 const jturn = (cause, sIdx, nIdx, reading, tt = reading) => [
-  T.turn('journal', cause), T.issue(sIdx), T.consume(nIdx),
+  T.turn('journal', cause), T.si(sIdx, cause), T.consume(nIdx),
   T.sample(sIdx, reading, tt)];
+// Closing's own local turn (HISTORY.md, Terms, "Closing").
+const LOCAL = () => T.turn('local');
 
 const eff = (op, settled, o = {}) => ({
   op, attempt: o.attempt ?? 0, entered: 'entered' in o ? o.entered : true,
@@ -82,8 +118,8 @@ const RUN = hist(
   [att({
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), N(2, ok('v')), S(),
       N(4, ok(1)), O('success')),
-    trace: [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 1),
-      T.deliver('r1', ok('v')), T.clock(1), T.exit('success')],
+    trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 1),
+      T.deliver('r1', ok('v'), 3), T.clock(1), T.exit('success'), LOCAL()],
     effects: [eff('r1', 'ok')],
   })], 'success');
 
@@ -96,10 +132,11 @@ const TWO_RUNS = hist(
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('run', 'r2'),
       N(2, ok('a')), N(3, ok('b')), S(), N(6, ok(1)), S(), N(8, ok(2)),
       O('success')),
-    trace: [...first(), T.issue(2), T.issue(3), T.consume(4),
-      T.turn('journal', 4), T.issue(6), T.consume(5), T.consume(7),
-      T.sample(6, 1), T.deliver('r1', ok('a')),
-      ...jturn(5, 8, 9, 2), T.deliver('r2', ok('b')), T.exit('success')],
+    trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+      T.turn('journal', 4), T.si(6, 4), T.consume(5), T.consume(7),
+      T.sample(6, 1), T.deliver('r1', ok('a'), 4),
+      ...jturn(5, 8, 9, 2), T.deliver('r2', ok('b'), 5), T.exit('success'),
+      LOCAL()],
     effects: [eff('r1', 'ok'), eff('r2', 'ok')],
   })], 'success');
 
@@ -110,10 +147,12 @@ const CRASH_PROGRAM = prog([{ s: 'draw' }, { s: 'run', op: 'r1', behaviour: 'ok'
 const CRASH_J0 = J(S(), N(0, ok(0)), C('run', 'r1'));
 const CRASH_J1 = J(S(), N(0, ok(0)), C('run', 'r1'), N(2, ok('v')), S(),
   N(4, ok(5)), O('success'));
-const CRASH_T1 = [...first(), T.draw(7), T.issue(2), T.consume(3),
-  ...jturn(3, 4, 5, 5), T.deliver('r1', ok('v')), T.exit('success')];
+const CRASH_T1 = [...first(), T.draw(7), T.fi(2, 'first'), T.consume(3),
+  ...jturn(3, 4, 5, 5), T.deliver('r1', ok('v'), 3), T.exit('success'),
+  LOCAL()];
 const CRASH = hist(CRASH_PROGRAM, [
-  att({ journalOut: CRASH_J0, trace: [...first(), T.draw(7), T.issue(2)],
+  att({ journalOut: CRASH_J0,
+    trace: [...first(), T.draw(7), T.fi(2, 'first')],
     effects: [eff('r1', 'ok')], end: { kind: 'crashed', at: 5 } }),
   att({ n: 1, journalIn: CRASH_J0, journalOut: CRASH_J1, trace: CRASH_T1,
     effects: [eff('r1', 'ok', { attempt: 1 })] }),
@@ -123,28 +162,31 @@ const CRASH = hist(CRASH_PROGRAM, [
 const LIVE = hist(CRASH_PROGRAM, [att({ journalOut: CRASH_J1, trace: CRASH_T1,
   effects: [eff('r1', 'ok')] })], 'success');
 
-// Restate's abort timeout during a run that honours its signal.
+// The replayed run's result delivered, then the root returns.
+const REPLAY_RUN_T = [...first(), T.fi(2, 'first'), T.consume(3),
+  ...jturn(3, 4, 5, 5), T.deliver('r1', ok('v'), 3), T.exit('success'),
+  LOCAL()];
+
+// Restate's abort timeout during a run that honours its signal. The events
+// after the cut (end.at) carry no turn: no check reads them.
 const ENDED = hist(
   prog([{ s: 'run', op: 'r1', behaviour: 'honour' }, { s: 'await', op: 'r1' }, ret]),
   [att({ journalOut: CRASH_J0,
-    trace: [...first(), T.issue(2), T.abort('r1', 'ended'),
+    trace: [...first(), T.fi(2, 'first'), T.abort('r1', 'ended'),
       T.interrupt('f0', 'closing')],
     effects: [eff('r1', 'aborted')], end: { kind: 'ended', at: 4 } }),
   att({ n: 1, journalIn: CRASH_J0, journalOut: CRASH_J1,
-    trace: [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 5),
-      T.deliver('r1', ok('v')), T.exit('success')],
-    effects: [eff('r1', 'ok', { attempt: 1 })] }),
+    trace: REPLAY_RUN_T, effects: [eff('r1', 'ok', { attempt: 1 })] }),
   ], 'success');
 
 // A retryable closure failure: freeze, retry, success.
 const FREEZE = hist(
   prog([{ s: 'run', op: 'r1', behaviour: 'retryable' }, { s: 'await', op: 'r1' }, ret]),
-  [att({ journalOut: CRASH_J0, trace: [...first(), T.issue(2), T.freeze()],
+  [att({ journalOut: CRASH_J0,
+    trace: [...first(), T.fi(2, 'first'), T.freeze()],
     effects: [eff('r1', 'retryable')], end: { kind: 'retry', at: 5 } }),
   att({ n: 1, journalIn: CRASH_J0, journalOut: CRASH_J1,
-    trace: [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 5),
-      T.deliver('r1', ok('v')), T.exit('success')],
-    effects: [eff('r1', 'ok', { attempt: 1 })] }),
+    trace: REPLAY_RUN_T, effects: [eff('r1', 'ok', { attempt: 1 })] }),
   ], 'success');
 
 // A cancel signal is journaled while the retryable run's attempt is frozen;
@@ -158,8 +200,8 @@ const FROZEN_SDK_J0 = J(S(), N(0, ok(0)), C('call', 'c1'), C('run', 'r1'),
   X(), CC(2, 'sdk'));
 const FROZEN_SDK = hist(FROZEN_SDK_PROGRAM, [
   att({ journalOut: FROZEN_SDK_J0,
-    trace: [...first(), T.issue(2), T.issue(3), T.freeze(), T.consume(4),
-      T.sdkIssue(5, 2, 4)],
+    trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.freeze(),
+      T.consume(4), T.sdkIssue(5, 2, 4)],
     effects: [eff('r1', 'retryable')], end: { kind: 'retry', at: 8 } }),
 ], null, [{ key: null, viaCmd: 2, attempt: 0, kind: 'call', ran: 0,
   cancelled: true, killed: false }]);
@@ -168,7 +210,7 @@ const FROZEN_SDK = hist(FROZEN_SDK_PROGRAM, [
 // between that settle and the freeze, where S16b allows it (M8 prefix).
 const FROZEN_SDK_PREFIX = edit(FROZEN_SDK, (h) => {
   const a = h.attempts[0];
-  a.trace = [...first(), T.issue(2), T.issue(3), T.wrapper('r1', 3),
+  a.trace = [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.wrapper('r1', 3),
     T.enter('r1', 3), T.settle('r1', 3, 'retryable'), T.consume(4),
     T.sdkIssue(5, 2, 4), T.freeze(), T.propose('r1', 3, 'retryable')];
   a.end.at = a.trace.length - 1;
@@ -181,24 +223,25 @@ const CALL409 = hist(
   [att({
     journalOut: J(S(), N(0, ok(0)), C('call', 'c1'), N(2, { invocationId: 'k1' }),
       N(2, { terminal: '409' }), S(), N(5, ok(1)), O('terminal')),
-    trace: [...first(), T.issue(2), T.consume(3), T.consume(4), ...jturn(4, 5, 6, 1),
-      T.deliver('c1', { terminal: '409' }), T.exit('terminal')],
+    trace: [...first(), T.fi(2, 'first'), T.consume(3), T.consume(4),
+      ...jturn(4, 5, 6, 1), T.deliver('c1', { terminal: '409' }, 4),
+      T.exit('terminal'), LOCAL()],
   })], 'terminal',
   [{ key: null, viaCmd: 2, attempt: 0, kind: 'call', ran: 1, cancelled: false, killed: false }]);
 
-// The root returns while a forked fiber awaits a call: closing interrupts the
-// fiber, waits for the call's id and cancels it.
-const CLOSING = hist(
-  prog([{ s: 'fork', fiber: 'f1' }, ret],
-    [{ s: 'call', op: 'c1', result: 'ok' }, { s: 'await', op: 'c1' }]),
-  [att({
-    journalOut: J(S(), N(0, ok(0)), C('call', 'c1'), N(2, { invocationId: 'k1' }),
-      CC(2, 'executor'), O('success')),
-    trace: [...first(), T.issue(2, 'f1'), T.exit('success'),
-      T.interrupt('f1', 'closing'), T.release('c1', 'interrupt', 'f1'),
-      T.consume(3), T.issue(4)],
-  })], 'success',
-  [{ key: null, viaCmd: 2, attempt: 0, kind: 'call', ran: 1, cancelled: true, killed: false }]);
+// The root returns while a forked daemon awaits a call: closing interrupts
+// the daemon in its local turn, waits for the call's id and cancels it.
+const CLOSING_PROGRAM = (daemon) => prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'call', op: 'c1', result: 'ok' }, { s: 'await', op: 'c1' }], daemon);
+const CLOSING_J = J(S(), N(0, ok(0)), C('call', 'c1'),
+  N(2, { invocationId: 'k1' }), CC(2, 'executor'), O('success'));
+const CLOSING_CHILD = [{ key: null, viaCmd: 2, attempt: 0, kind: 'call',
+  ran: 1, cancelled: true, killed: false }];
+const CLOSING = hist(CLOSING_PROGRAM(true), [att({ journalOut: CLOSING_J,
+  trace: [...first(), T.fi(2, 'first', 'f1'), T.exit('success'), LOCAL(),
+    T.interrupt('f1', 'closing', 'local'),
+    T.release('c1', 'interrupt', 'local', 'f1'), T.consume(3), T.ii(4, 3)],
+})], 'success', CLOSING_CHILD);
 
 // A cancellation while the root sleeps inside `ensuring`; the finalizer's
 // call is a send under key <invocation id>:3, attached, and delivered.
@@ -211,22 +254,25 @@ const COMP_CHILD = [{ key: KEY, viaCmd: 6, attempt: 0, kind: 'send', ran: 1,
 const CANCEL_HEAD_J = [S(), N(0, ok(0)), C('sleep', 's1', { ms: 2 }), X(), S(),
   N(4, ok(1)), C('send', 'c1', { key: KEY }), N(6, { invocationId: 'k1' }),
   C('attach', 'c1', { target: KEY })];
-const CANCEL_HEAD_T = [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 1),
-  T.interrupt('f0', 'cancel'), T.release('s1', 'interrupt'), T.issue(6),
-  T.consume(7), T.issue(8)];
+// K1 (turn 3) interrupts the root, which releases s1; the finalizer issues
+// the compensation send, and the attach its id owes follows the id.
+const CANCEL_HEAD_T = [...first(), T.fi(2, 'first'), T.consume(3),
+  ...jturn(3, 4, 5, 1), T.interrupt('f0', 'cancel', 3),
+  T.release('s1', 'interrupt', 3), T.fi(6, 3), T.consume(7),
+  T.ii(8, 7, 'f0')];
 const CANCEL = hist(CANCEL_PROGRAM, [att({
   journalOut: J(...CANCEL_HEAD_J, N(8, ok('done')), S(), N(10, ok(2)), O('cancelled')),
   trace: [...CANCEL_HEAD_T, T.consume(9), ...jturn(9, 10, 11, 2),
-    T.deliver('c1', ok('done')), T.exit('cancelled')],
+    T.deliver('c1', ok('done'), 9), T.exit('cancelled'), LOCAL()],
 })], 'cancelled', COMP_CHILD);
 
 // As CANCEL, with a second cancel signal while the root unwinds.
 const TWO_CANCEL = hist(CANCEL_PROGRAM, [att({
   journalOut: J(...CANCEL_HEAD_J, X(), N(8, ok('done')), S(), N(11, ok(2)), S(),
     N(13, ok(3)), O('cancelled')),
-  trace: [...CANCEL_HEAD_T, T.consume(9), T.turn('journal', 9), T.issue(11),
+  trace: [...CANCEL_HEAD_T, T.consume(9), T.turn('journal', 9), T.si(11, 9),
     T.consume(10), T.consume(12), T.sample(11, 2), ...jturn(10, 13, 14, 3),
-    T.deliver('c1', ok('done')), T.exit('cancelled')],
+    T.deliver('c1', ok('done'), 10), T.exit('cancelled'), LOCAL()],
 })], 'cancelled', COMP_CHILD);
 
 // A cancel signal journaled after a buffered result, consumed while that
@@ -236,10 +282,11 @@ const ORDER_PROGRAM = prog([{ s: 'run', op: 'r1', behaviour: 'ok' },
 const ORDER = hist(ORDER_PROGRAM, [att({
   journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), N(2, ok('v')), X(), S(),
     N(5, ok(1)), C('sleep', 's1', { ms: 2 }), S(), N(8, ok(1)), O('cancelled')),
-  trace: [...first(), T.issue(2), T.consume(3), T.turn('journal', 3), T.issue(5),
-    T.consume(4), T.consume(6), T.sample(5, 1), T.deliver('r1', ok('v')),
-    T.issue(7), ...jturn(4, 8, 9, 1), T.interrupt('f0', 'cancel'),
-    T.release('s1', 'interrupt'), T.exit('cancelled')],
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), T.turn('journal', 3),
+    T.si(5, 3), T.consume(4), T.consume(6), T.sample(5, 1),
+    T.deliver('r1', ok('v'), 3), T.fi(7, 3), ...jturn(4, 8, 9, 1),
+    T.interrupt('f0', 'cancel', 4), T.release('s1', 'interrupt', 4),
+    T.exit('cancelled'), LOCAL()],
   effects: [eff('r1', 'ok')],
 })], 'cancelled');
 
@@ -248,9 +295,9 @@ const DEADLINE_PROGRAM = prog([{ s: 'run', op: 'r1', behaviour: 'honour', deadli
   { s: 'await', op: 'r1' }, { s: 'fail', kind: 'terminal' }]);
 const DEADLINE_J = J(S(), N(0, ok(0)), C('run', 'r1'), C('sleep', 'deadline', { ms: 1 }),
   N(3, ok()), N(2, { terminal: 'aborted' }), S(), N(6, ok(2)), O('terminal'));
-const DEADLINE_T = [...first(), T.issue(2), T.issue(3), T.consume(4),
+const DEADLINE_T = [...first(), T.fi(2, 'first'), T.di(3, 2), T.consume(4),
   T.abort('r1', 'deadline'), T.consume(5), ...jturn(5, 6, 7, 2),
-  T.deliver('r1', { terminal: 'aborted' }), T.exit('terminal')];
+  T.deliver('r1', { terminal: 'aborted' }, 5), T.exit('terminal'), LOCAL()];
 const DEADLINE = hist(DEADLINE_PROGRAM, [att({ journalOut: DEADLINE_J,
   trace: DEADLINE_T, effects: [eff('r1', 'aborted')] })], 'terminal');
 
@@ -272,10 +319,12 @@ const RETAINED = hist(
   [att({
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('sleep', 's1', { ms: 1 }),
       N(3, ok()), S(), N(5, ok(1)), N(2, ok('late')), O('success')),
-    trace: [...first(), T.issue(2), T.issue(3), T.consume(4), ...jturn(4, 5, 6, 1),
-      T.deliver('s1', ok()), T.interrupt('f0', 'race'), T.release('r1', 'race'),
+    trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+      ...jturn(4, 5, 6, 1), T.deliver('s1', ok(), 4),
+      T.interrupt('f0', 'race', 4), T.release('r1', 'race', 4),
       T.abort('r1', 'interrupt'),
-      T.exit('success'), T.warn(1, ['r1'], 3), T.warn(2, ['r1'], 9), T.consume(7)],
+      T.exit('success'), T.warn(1, ['r1'], 3), T.warn(2, ['r1'], 9),
+      T.consume(7), LOCAL()],
     effects: [eff('r1', 'ok')],
   })], 'success');
 
@@ -295,19 +344,23 @@ const SLEEPS = hist(
   [att({
     journalOut: J(S(), N(0, ok(0)), C('sleep', 's1', { ms: 2 }), C('sleep', 's2', { ms: 2 }),
       N(2, ok()), S(), N(3, ok()), N(5, ok(0)), S(), N(8, ok(0)), O('success')),
-    trace: [...first(), T.issue(2), T.issue(3), T.consume(4), T.turn('journal', 4),
-      T.issue(5), T.consume(6), T.consume(7), T.sample(5, 0, 2), T.deliver('s1', ok()),
-      ...jturn(6, 8, 9, 0, 2), T.deliver('s2', ok()), T.clock(2), T.exit('success')],
+    trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+      T.turn('journal', 4), T.si(5, 4), T.consume(6), T.consume(7),
+      T.sample(5, 0, 2), T.deliver('s1', ok(), 4),
+      ...jturn(6, 8, 9, 0, 2), T.deliver('s2', ok(), 6), T.clock(2),
+      T.exit('success'), LOCAL()],
   })], 'success');
 
-// A 3 ms sleep as a chain of links 2 and 1.
+// A 3 ms sleep as a chain of links 2 and 1. The first link's completion
+// gets a turn that delivers nothing and issues the next link.
 const CHAIN = hist(
   prog([{ s: 'sleep', op: 's1', ms: 3 }, { s: 'await', op: 's1' }, { s: 'clock' }, ret]),
   [att({
     journalOut: J(S(), N(0, ok(0)), C('sleep', 's1', { ms: 2 }), N(2, ok()), S(),
       N(4, ok(2)), C('sleep', 's1', { ms: 1 }), N(6, ok()), S(), N(8, ok(3)), O('success')),
-    trace: [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 2), T.issue(6),
-      T.consume(7), ...jturn(7, 8, 9, 3), T.deliver('s1', ok()), T.clock(3), T.exit('success')],
+    trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 2),
+      T.li(6, 2), T.consume(7), ...jturn(7, 8, 9, 3),
+      T.deliver('s1', ok(), 7), T.clock(3), T.exit('success'), LOCAL()],
   })], 'success');
 
 // A run wins a race against a 2 ms sleep; the released sleep adds nothing.
@@ -317,9 +370,10 @@ const RACE_SLEEP = hist(
   [att({
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('sleep', 's1', { ms: 2 }),
       N(2, ok('v')), S(), N(5, ok(0)), O('success')),
-    trace: [...first(), T.issue(2), T.issue(3), T.consume(4), ...jturn(4, 5, 6, 0),
-      T.deliver('r1', ok('v')), T.interrupt('f0', 'race'), T.release('s1', 'race'),
-      T.clock(0), T.exit('success')],
+    trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+      ...jturn(4, 5, 6, 0), T.deliver('r1', ok('v'), 4),
+      T.interrupt('f0', 'race', 4), T.release('s1', 'race', 4),
+      T.clock(0), T.exit('success'), LOCAL()],
     effects: [eff('r1', 'ok')],
   })], 'success');
 
@@ -330,33 +384,34 @@ const SUSP = hist(
   [att({
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), N(2, ok('v')), S(), N(4, ok(1)),
       C('sleep', 's1', { ms: 2 })),
-    trace: [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 1),
-      T.deliver('r1', ok('v')), T.issue(6)],
+    trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 1),
+      T.deliver('r1', ok('v'), 3), T.fi(6, 3)],
     effects: [eff('r1', 'ok')], end: { kind: 'suspended', at: 11 },
   })]);
 
 // A kill during a run.
 const KILLED = hist(RUN.program, [att({ journalOut: J(S(), N(0, ok(0)), C('run', 'r1')),
-  trace: [...first(), T.issue(2)], effects: [eff('r1', null)],
+  trace: [...first(), T.fi(2, 'first')], effects: [eff('r1', null)],
   end: { kind: 'killed', at: 4 } })]);
 
 // A root blocked with nothing pending.
 const BLOCKED = hist(prog([{ s: 'await', op: 'nothing' }]), [att({
   journalOut: J(S(), N(0, ok(0)), O('defect')),
-  trace: [...first(), T.violation('blocked'), T.exit('defect')],
+  trace: [...first(), T.violation('blocked'), T.exit('defect'), LOCAL()],
 })], 'defect');
 
 // A cancellation while the root awaits a run inside an uninterruptible
-// region: the run is not released, and is delivered after the interrupt.
+// region: the interruption takes effect only where the region ends, so the
+// run is not released, and is delivered after the interrupt.
 const UNINT = hist(
-  prog([{ s: 'uninterruptible', body: [{ s: 'run', op: 'r1', behaviour: 'ok' }] },
-    { s: 'await', op: 'r1' }, ret]),
+  prog([{ s: 'uninterruptible', body: [{ s: 'run', op: 'r1', behaviour: 'ok' },
+    { s: 'await', op: 'r1' }] }, ret]),
   [att({
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), X(), S(), N(4, ok(1)),
       N(2, ok('v')), S(), N(7, ok(2)), O('cancelled')),
-    trace: [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 1),
-      T.interrupt('f0', 'cancel'), T.consume(6), ...jturn(6, 7, 8, 2),
-      T.deliver('r1', ok('v')), T.exit('cancelled')],
+    trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 1),
+      T.interrupt('f0', 'cancel', 3), T.consume(6), ...jturn(6, 7, 8, 2),
+      T.deliver('r1', ok('v'), 6), T.exit('cancelled'), LOCAL()],
     effects: [eff('r1', 'ok')],
   })], 'cancelled');
 
@@ -368,9 +423,11 @@ const UNINT = hist(
 const DROP = hist(RACE_SLEEP.program, [att({
   journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('sleep', 's1', { ms: 2 }),
     N(2, ok('v')), S(), N(3, ok()), N(5, ok(0)), O('success')),
-  trace: [...first(), T.issue(2), T.issue(3), T.consume(4), T.turn('journal', 4),
-    T.issue(5), T.consume(6), T.consume(7), T.sample(5, 0), T.deliver('r1', ok('v')),
-    T.interrupt('f0', 'race'), T.release('s1', 'race'), T.clock(0), T.exit('success')],
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+    T.turn('journal', 4), T.si(5, 4), T.consume(6), T.consume(7),
+    T.sample(5, 0), T.deliver('r1', ok('v'), 4),
+    T.interrupt('f0', 'race', 4), T.release('s1', 'race', 4), T.clock(0),
+    T.exit('success'), LOCAL()],
   effects: [eff('r1', 'ok')],
 })], 'success');
 
@@ -383,12 +440,13 @@ const HELD = edit(KILLED, (h) => {
 // and just after it.
 const CUT_BEFORE_SAMPLE = hist(CANCEL_PROGRAM, [att({
   journalOut: J(...CANCEL_HEAD_J.slice(0, 5)),
-  trace: [...first(), T.issue(2), T.consume(3), T.turn('journal', 3), T.issue(4)],
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), T.turn('journal', 3),
+    T.si(4, 3)],
   end: { kind: 'killed', at: 7 },
 })]);
 const CUT_AFTER_SAMPLE = hist(CANCEL_PROGRAM, [att({
   journalOut: J(...CANCEL_HEAD_J.slice(0, 6)),
-  trace: [...first(), T.issue(2), T.consume(3), ...jturn(3, 4, 5, 1)],
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 1)],
   end: { kind: 'killed', at: 9 },
 })]);
 
@@ -406,12 +464,13 @@ const RETRY_ROOT = hist(prog([{ s: 'fail', kind: 'retryable' }]), [att({
 // --- exit releases: an unawaited operation is a forked child of its fiber,
 // interrupted when that fiber completes.
 
-// The root returns with an unawaited run: it is aborted and retained, and
-// Output waits for its result.
+// The root returns with an unawaited run: its body's end releases the run
+// (cause exit) before the exit is reported (Terms, "Releases"); the run is
+// aborted and retained, and Output waits for its result.
 const EXIT_RUN = hist(prog([{ s: 'run', op: 'r1', behaviour: 'ignoreOk' }, ret]), [att({
   journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), N(2, ok('late')), O('success')),
-  trace: [...first(), T.issue(2), T.exit('success'), T.release('r1', 'exit'),
-    T.abort('r1', 'interrupt'), T.consume(3)],
+  trace: [...first(), T.fi(2, 'first'), T.release('r1', 'exit', 'first'),
+    T.abort('r1', 'interrupt'), T.exit('success'), T.consume(3), LOCAL()],
   effects: [eff('r1', 'ok')],
 })], 'success');
 
@@ -420,34 +479,35 @@ const EXIT_RUN = hist(prog([{ s: 'run', op: 'r1', behaviour: 'ignoreOk' }, ret])
 const EXIT_CALL = hist(prog([{ s: 'call', op: 'c1', result: 'ok' }, ret]), [att({
   journalOut: J(S(), N(0, ok(0)), C('call', 'c1'), N(2, { invocationId: 'k1' }),
     CC(2, 'executor'), O('success')),
-  trace: [...first(), T.issue(2), T.exit('success'), T.release('c1', 'exit'),
-    T.consume(3), T.issue(4)],
+  trace: [...first(), T.fi(2, 'first'), T.release('c1', 'exit', 'first'),
+    T.exit('success'), T.consume(3), T.ii(4, 3), LOCAL()],
 })], 'success',
 [{ key: null, viaCmd: 2, attempt: 0, kind: 'call', ran: 1, cancelled: true, killed: false }]);
 
 // The exit abort, then a crash; the replay rebuilds it and refuses the run.
 const EXIT_J0 = J(S(), N(0, ok(0)), C('run', 'r1'));
-const EXIT_T = [...first(), T.issue(2), T.exit('success'), T.release('r1', 'exit'),
-  T.abort('r1', 'interrupt')];
+const EXIT_T = [...first(), T.fi(2, 'first'), T.release('r1', 'exit', 'first'),
+  T.abort('r1', 'interrupt'), T.exit('success')];
 const EXIT_REABORT = hist(EXIT_RUN.program, [
   att({ journalOut: EXIT_J0, trace: EXIT_T, effects: [eff('r1', null)],
     end: { kind: 'crashed', at: 7 } }),
   att({ n: 1, journalIn: EXIT_J0,
     journalOut: J(...EXIT_J0, N(2, { terminal: 'aborted' }), O('success')),
-    trace: [...EXIT_T, T.consume(3)],
+    trace: [...EXIT_T, T.consume(3), LOCAL()],
     effects: [eff('r1', 'aborted', { attempt: 1, entered: false, abortedAtEntry: true })] }),
 ], 'success');
 
-// Closing interrupts a forked fiber's run, then a crash; the replay reaches
-// the same exit, re-aborts the run and refuses it.
+// Closing interrupts a forked daemon's run in its local turn, then a crash;
+// the replay reaches the same exit, re-aborts the run and refuses it.
 const CLOSE_J0 = J(S(), N(0, ok(0)), C('run', 'r1'));
-const CLOSE_T = [...first(), T.issue(2, 'f1'), T.exit('success'),
-  T.interrupt('f1', 'closing'), T.release('r1', 'interrupt', 'f1'),
-  T.abort('r1', 'interrupt')];
+const CLOSE_T = [...first(), T.fi(2, 'first', 'f1'), T.exit('success'),
+  LOCAL(), T.interrupt('f1', 'closing', 'local'),
+  T.release('r1', 'interrupt', 'local', 'f1'), T.abort('r1', 'interrupt')];
 const CLOSE_REABORT = hist(prog([{ s: 'fork', fiber: 'f1' }, ret],
-  [{ s: 'run', op: 'r1', behaviour: 'ignoreOk' }, { s: 'await', op: 'r1' }]), [
+  [{ s: 'run', op: 'r1', behaviour: 'ignoreOk' }, { s: 'await', op: 'r1' }],
+  true), [
   att({ journalOut: CLOSE_J0, trace: CLOSE_T, effects: [eff('r1', null)],
-    end: { kind: 'crashed', at: 8 } }),
+    end: { kind: 'crashed', at: 9 } }),
   att({ n: 1, journalIn: CLOSE_J0,
     journalOut: J(...CLOSE_J0, N(2, { terminal: 'aborted' }), O('success')),
     trace: [...CLOSE_T, T.consume(3)],
@@ -494,8 +554,9 @@ const RETRY2 = hist(
     { s: 'await', op: 'r1' }, { s: 'await', op: 'r2' }, ret]),
   [att({
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('run', 'r2')),
-    trace: [...first(), T.issue(2), T.issue(3), T.wrapper('r1', 2), T.enter('r1', 2),
-      T.wrapper('r2', 3), T.enter('r2', 3), T.settle('r1', 2, 'ok'),
+    trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.wrapper('r1', 2),
+      T.enter('r1', 2), T.wrapper('r2', 3), T.enter('r2', 3),
+      T.settle('r1', 2, 'ok'),
       T.settle('r2', 3, 'retryable'), T.freeze(), T.propose('r1', 2, 'ok'),
       T.propose('r2', 3, 'retryable')],
     effects: [eff('r1', 'ok'), eff('r2', 'retryable')],
@@ -524,8 +585,9 @@ const RETRY_EARLY_FREEZE = edit(RETRY2, (h) => {
 // differ between the two, which S1 must not compare.
 const LIFE_REPLAY = hist(CRASH_PROGRAM, [
   att({ journalOut: CRASH_J1.slice(0, 4),
-    trace: [...first(), T.draw(7), T.issue(2), T.wrapper('r1', 2), T.enter('r1', 2),
-      T.done('r1', 2, 'ok'), T.settle('r1', 2, 'ok'), T.propose('r1', 2, 'ok'), T.consume(3)],
+    trace: [...first(), T.draw(7), T.fi(2, 'first'), T.wrapper('r1', 2),
+      T.enter('r1', 2), T.done('r1', 2, 'ok'), T.settle('r1', 2, 'ok'),
+      T.propose('r1', 2, 'ok'), T.consume(3)],
     effects: [eff('r1', 'ok')], end: { kind: 'crashed', at: 11 } }),
   att({ n: 1, journalIn: CRASH_J1.slice(0, 4), journalOut: CRASH_J1, trace: CRASH_T1 }),
 ], 'success');
@@ -534,8 +596,9 @@ const LIFE_REPLAY = hist(CRASH_PROGRAM, [
 // proposed before the retryable failure.
 const RETRY_LATE_OK = edit(RETRY2, (h) => {
   const a = h.attempts[0];
-  a.trace = [...first(), T.issue(2), T.issue(3), T.wrapper('r1', 2), T.enter('r1', 2),
-    T.wrapper('r2', 3), T.enter('r2', 3), T.settle('r2', 3, 'retryable'), T.freeze(),
+  a.trace = [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.wrapper('r1', 2),
+    T.enter('r1', 2), T.wrapper('r2', 3), T.enter('r2', 3),
+    T.settle('r2', 3, 'retryable'), T.freeze(),
     T.settle('r1', 2, 'ok'), T.propose('r1', 2, 'ok'), T.propose('r2', 3, 'retryable')];
   a.end.at = a.trace.length - 1;
 });
@@ -547,7 +610,8 @@ const RETRY_LATE_BAD = edit(RETRY_LATE_OK, (h) => {
 // A kill after a sample's closure was entered, and one with the sample's
 // wrapper still held.
 const SAMPLE_KILLED_OK = hist(RUN.program, [att({ journalOut: J(S()),
-  trace: [T.turn('first'), T.issue(0), T.wrapper('sample:0', 0), T.enter('sample:0', 0)],
+  trace: [T.turn('first'), T.si(0, 'first'), T.wrapper('sample:0', 0),
+    T.enter('sample:0', 0)],
   end: { kind: 'killed', at: 3 } })]);
 const SAMPLE_KILLED_HELD = edit(SAMPLE_KILLED_OK, (h) => {
   h.attempts[0].trace.pop();
@@ -568,8 +632,9 @@ const TWO_RETRY = hist(
     { s: 'await', op: 'r1' }, { s: 'await', op: 'r2' }, ret]),
   [att({
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('run', 'r2')),
-    trace: [...first(), T.issue(2), T.issue(3), T.wrapper('r1', 2), T.enter('r1', 2),
-      T.wrapper('r2', 3), T.enter('r2', 3), T.done('r1', 2, 'retryable'),
+    trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.wrapper('r1', 2),
+      T.enter('r1', 2), T.wrapper('r2', 3), T.enter('r2', 3),
+      T.done('r1', 2, 'retryable'),
       T.settle('r1', 2, 'retryable'), T.freeze(), T.done('r2', 3, 'retryable'),
       T.settle('r2', 3, 'retryable'), T.propose('r1', 2, 'retryable'),
       T.propose('r2', 3, 'retryable')],
@@ -587,13 +652,14 @@ const TWO_RETRY_BAD = edit(TWO_RETRY, (h) => {
 // --- fixes after the first exhaustive runs
 
 // The root returns with r1 running; r1 completes inside that turn, and the
-// executor learns of it once the turn's synchronous work (exit, release,
-// abort) is done. One with a closing turn between the done and its settle.
+// executor learns of it once the turn's synchronous work (release, abort,
+// exit) is done. One with a closing turn between the done and its settle.
 const DONE_SAME_TURN = edit(EXIT_RUN, (h) => {
   const a = h.attempts[0];
-  a.trace = [...first(), T.issue(2), T.wrapper('r1', 2), T.enter('r1', 2), T.done('r1', 2, 'ok'),
-    T.exit('success'), T.release('r1', 'exit'), T.abort('r1', 'interrupt'),
-    T.settle('r1', 2, 'ok'), T.propose('r1', 2, 'ok'), T.consume(3)];
+  a.trace = [...first(), T.fi(2, 'first'), T.wrapper('r1', 2), T.enter('r1', 2),
+    T.done('r1', 2, 'ok'), T.release('r1', 'exit', 'first'),
+    T.abort('r1', 'interrupt'), T.exit('success'),
+    T.settle('r1', 2, 'ok'), T.propose('r1', 2, 'ok'), T.consume(3), LOCAL()];
   a.end.at = a.trace.length - 1;
 });
 const DONE_NEXT_TURN = withEvents(DONE_SAME_TURN, 8, [T.turn('local')]);
@@ -605,8 +671,8 @@ const RECANCEL_PROGRAM = prog([{ s: 'call', op: 'c1', result: 'ok' }, { s: 'awai
   { s: 'sleep', op: 's1', ms: 2 }, { s: 'await', op: 's1' }, ret]);
 const RECANCEL_J0 = J(S(), N(0, ok(0)), C('call', 'c1'), N(2, { invocationId: 'k1' }),
   N(2, ok('r')), S(), N(5, ok(1)), C('sleep', 's1', { ms: 2 }), X(), X());
-const RECANCEL_T0 = [...first(), T.issue(2), T.consume(3), T.consume(4), ...jturn(4, 5, 6, 1),
-  T.deliver('c1', ok('r')), T.issue(7)];
+const RECANCEL_T0 = [...first(), T.fi(2, 'first'), T.consume(3), T.consume(4),
+  ...jturn(4, 5, 6, 1), T.deliver('c1', ok('r'), 4), T.fi(7, 4)];
 const RECANCEL_CHILD = [{ key: null, viaCmd: 2, attempt: 0, kind: 'call', ran: 1, cancelled: true, killed: false }];
 const RECANCEL_OK = hist(RECANCEL_PROGRAM, [
   att({ journalOut: RECANCEL_J0, trace: RECANCEL_T0, end: { kind: 'crashed', at: 12 } }),
@@ -614,9 +680,9 @@ const RECANCEL_OK = hist(RECANCEL_PROGRAM, [
     journalOut: [...RECANCEL_J0, ...J(...Array(10).fill(null), CC(2, 'sdk'), S(), N(11, ok(2)),
       O('cancelled')).slice(10)],
     trace: [...RECANCEL_T0, T.sdkIssue(10, 2, 8), T.consume(8),
-      T.turn('journal', 8), T.issue(11), T.consume(9),
-      T.consume(12), T.sample(11, 2), T.interrupt('f0', 'cancel'), T.release('s1', 'interrupt'),
-      T.exit('cancelled')] }),
+      T.turn('journal', 8), T.si(11, 8), T.consume(9),
+      T.consume(12), T.sample(11, 2), T.interrupt('f0', 'cancel', 8),
+      T.release('s1', 'interrupt', 8), T.exit('cancelled'), LOCAL()] }),
 ], 'cancelled', RECANCEL_CHILD);
 const RECANCEL_BAD = edit(RECANCEL_OK, (h) => {
   const a = h.attempts[1];
@@ -638,9 +704,10 @@ const GAP_PROGRAM = prog([{ s: 'run', op: 'r1', behaviour: 'retryable' },
 const GAP_J = J(S(), N(0, ok(0)), C('run', 'r1'), C('sleep', 's1', { ms: 1 }),
   C('sleep', 's2', { ms: 1 }), N(3, ok()), S(), N(4, ok()), N(6, ok(1)));
 // Up to r1's retryable done, inside the turn awaiting the sample at 6.
-const GAP_HEAD = [...first(), T.issue(2), T.issue(3), T.issue(4),
-  T.wrapper('r1', 2), T.enter('r1', 2), T.consume(5), T.turn('journal', 5),
-  T.issue(6), T.wrapper('sample:6', 6), T.enter('sample:6', 6),
+const GAP_HEAD = [...first(), T.fi(2, 'first'), T.fi(3, 'first'),
+  T.fi(4, 'first'), T.wrapper('r1', 2), T.enter('r1', 2), T.consume(5),
+  T.turn('journal', 5), T.si(6, 5), T.wrapper('sample:6', 6),
+  T.enter('sample:6', 6),
   T.done('r1', 2, 'retryable')];
 const GAP_SAMPLE_DONE = [T.done('sample:6', 6, 'ok'),
   T.settle('sample:6', 6, 'ok'), T.propose('sample:6', 6, 'ok')];
@@ -858,7 +925,7 @@ const CASES = {
   // Closing writes output without interrupting the live forked fiber.
   S23: [CLOSING, edit(CLOSING, (h) => {
     const a = h.attempts[0];
-    a.trace.splice(6, 2);
+    a.trace.splice(7, 2);
     a.end.at -= 2;
   })],
   // The first warning names a run whose result was already consumed.
@@ -898,6 +965,8 @@ const EXTRA = [
     a.journalOut.splice(7, 0, { ...CC(2, 'executor'), idx: 7 });
     a.journalOut[8].idx = 8;
     a.trace.push(T.issue(7));
+    // de-20: the cancel lies inside the attempt, which S15 now requires.
+    a.end.at += 1;
   })],
   // An entry consumed past a run result the race skipped.
   ['S4', edit(TWO_RUNS, (h) => {
@@ -933,10 +1002,14 @@ EXTRA.push(
     h.attempts[0].effects = [eff('r1', null, { entered: false })];
   })],
   // The first cancel's turn ran past its sample (the root read the clock)
-  // without interrupting the root, then the attempt was killed.
+  // and its work visibly closed (the race consumed a second signal) without
+  // interrupting the root, then the attempt was killed. A kill inside K1's
+  // work would excuse the interrupt (Terms, "Obligations inside a turn").
   ['S13', edit(CUT_AFTER_SAMPLE, (h) => {
-    h.attempts[0].trace.push(T.clock(1));
-    h.attempts[0].end.at += 1;
+    const a = h.attempts[0];
+    a.journalOut.push({ ...X(), idx: 6 });
+    a.trace.push(T.clock(1), T.consume(6));
+    a.end.at += 2;
   })],
   // The retried run neither executes again nor is refused with its abort.
   ['S16b', edit(FREEZE, (h) => { h.attempts[1].effects = []; })],
@@ -959,24 +1032,27 @@ EXTRA.push(
 const EXIT_OUTPUT_EARLY = edit(EXIT_RUN, (h) => {
   const a = h.attempts[0];
   a.journalOut = J(S(), N(0, ok(0)), C('run', 'r1'), O('success'));
-  a.trace.pop();
+  a.trace = a.trace.filter((e) => e.t !== 'consume' || e.entryIdx !== 3);
   a.end.at -= 1;
   a.effects = [];
 });
+// Leaves out the issue of journal command `cmdIdx`.
+const withoutIssue = (cmdIdx) => (e) =>
+  !(e.t === 'issue' && e.cmdIdx === cmdIdx);
 EXTRA.push(
   // The executor does not cancel the unawaited call at exit.
   ['S15', edit(EXIT_CALL, (h) => {
     const a = h.attempts[0];
     a.journalOut = J(S(), N(0, ok(0)), C('call', 'c1'), N(2, { invocationId: 'k1' }),
       O('success'));
-    a.trace.pop();
+    a.trace = a.trace.filter(withoutIssue(4));
     a.end.at -= 1;
     h.children[0].cancelled = false;
   })],
   // The unawaited run is not aborted at exit.
   ['S18', edit(EXIT_RUN, (h) => {
     const a = h.attempts[0];
-    a.trace.splice(7, 1);
+    a.trace = a.trace.filter((e) => e.t !== 'abort');
     a.end.at -= 1;
   })],
   // Output written before the retained run's result was consumed.
@@ -1040,8 +1116,11 @@ const addOtherFiber = (h) => { h.program.fibers.push(OTHER_FIBER); };
 const releasedByDeclaredOther = edit(editExitRelease(releasedByOther),
   addOtherFiber);
 EXTRA.push(
-  // released for a lost race: the fiber was neither interrupted nor exited
-  ['S15', editExitRelease(releasedByRace)],
+  // released for a lost race: the fiber was neither interrupted nor exited.
+  // S15 accepted this before de-20; under HISTORY.md a release by the owner
+  // owes the cancel whatever its cause, so S15 accepts it now, and H4 (a
+  // race release needs the race's winner delivered first) rejects it.
+  ['H', editExitRelease(releasedByRace)],
   // released at exit, but by f1, a declared fiber that did not issue c1
   ['S15', releasedByDeclaredOther],
 );
@@ -1123,7 +1202,8 @@ const FROZEN_DEADLINE_PROGRAM = prog([
   { s: 'await', op: 'r1' }, { s: 'await', op: 'r2' }, ret]);
 const FROZEN_DEADLINE_J = [S(), N(0, ok(0)), C('run', 'r1'),
   C('sleep', 'deadline', { ms: 2 }), C('run', 'r2')];
-const FROZEN_DEADLINE_T = [...first(), T.issue(2), T.issue(3), T.issue(4),
+const FROZEN_DEADLINE_T = [...first(), T.fi(2, 'first'), T.di(3, 2),
+  T.fi(4, 'first'),
   T.wrapper('r2', 4), T.enter('r2', 4), T.settle('r2', 4, 'retryable'),
   T.freeze()];
 const frozenDeadline = (tail, consumes, r1) => hist(FROZEN_DEADLINE_PROGRAM, [
@@ -1158,6 +1238,1776 @@ const DEADLINE_MSG =
 const MESSAGES = [['LATE_DEADLINE', LATE_DEADLINE, 'S4', DEADLINE_MSG],
   ['FROZEN_LATE_DEADLINE', FROZEN_LATE_DEADLINE, 'S4', DEADLINE_MSG]];
 
+// ------------------------------- de-20: the recorded causes, and H
+
+// Histories for #61, #62 and #63 (de-18's fixtures, rebuilt with the new
+// fields) and for the tables of the approved design's Appendix A. Closure
+// lifecycle events are left out where nothing turns on them. Keys count the
+// durable commands before the send (S14(b)).
+
+const idOf = (of) => N(of, { invocationId: `k${of}` });
+const sendOf = (op, key) => C('send', op, { key });
+const attachOf = (op, key) => C('attach', op, { target: key });
+const sleepOf = (op, ms = 1) => C('sleep', op, { ms });
+const callOf = (op) => C('call', op);
+const sendChild = (viaCmd, key, o = {}) => ({ key, viaCmd, attempt: 1,
+  kind: 'send', ran: 1, cancelled: false, killed: false, ...o });
+const callChild = (viaCmd, o = {}) => ({ key: null, viaCmd, attempt: 0,
+  kind: 'call', ran: 1, cancelled: false, killed: false, ...o });
+const endAt = (kind, trace) => ({ kind, at: trace.length - 1 });
+const suspended = (trace) => endAt('suspended', trace);
+// One attempt that ends as `kind` after its last event.
+const one = (o, kind = 'output') => att({ ...o, end: endAt(kind, o.trace) });
+const insertAt = (h, pos, events, a = 1) => edit(h, (c) => {
+  c.attempts[a].trace.splice(pos, 0, ...events);
+  c.attempts[a].end.at += events.length;
+});
+const LATER_MSG = 'a later cancel signal changed what handler code observes';
+const LOST_MSG = 'finalizer did not receive the child outcome';
+
+// Attempt 0 of a path that starts `ended`: cut while the first sample is
+// pending. Attempt 1 replays that sample command.
+const ENDED_FIRST = att({ journalOut: J(S()),
+  trace: [T.turn('first'), T.si(0, 'first')], end: { kind: 'ended', at: 1 } });
+const replayOf = (entries, trace, end = suspended(trace)) => att({ n: 1,
+  journalIn: J(S()), journalOut: J(...entries), trace, end });
+const afterEnded = (program, entries, trace, o = {}) => hist(program,
+  [ENDED_FIRST, replayOf(entries, trace, o.end)], o.outcome ?? null,
+  o.children ?? []);
+
+// The first turn, with two cancel signals consumed while its sample is
+// pending.
+const TWO_SIGNALS_FIRST = [T.turn('first'), T.si(0, 'first'), T.consume(1),
+  T.consume(2), T.consume(3), T.sample(0, 0)];
+
+// #61, program 30363: `call c1; uninterruptible { await c1 }`, path
+// `ended, cancel, cancel, sample:0:0, sample:5:0, sample:7:0, id:4,
+// suspend`. c1 is a send (a cancel signal was consumed) issued before K1,
+// so not a compensation. K1 (turn 1) interrupts the root inside its region,
+// which releases nothing; the second cancel's turn (2) only takes its
+// sample. The id of send 4 is consumed after that turn's work and owes the
+// attach (f0 still holds c1), issued next (M3).
+const P30363 = (result) => prog([{ s: 'call', op: 'c1', result },
+  { s: 'uninterruptible', body: [{ s: 'await', op: 'c1' }] }]);
+const A_E = [S(), X(), X(), N(0, ok(0)), sendOf('c1', 'inv:1'), S(),
+  N(5, ok(0)), S(), N(7, ok(0)), idOf(4), attachOf('c1', 'inv:1')];
+const A_HEAD = [...TWO_SIGNALS_FIRST, T.fi(4, 'first'), ...jturn(1, 5, 6, 0),
+  T.interrupt('f0', 'cancel', 1), ...jturn(2, 7, 8, 0)];
+const A_TAIL = [T.consume(9), T.ii(10, 9, 'f0')];
+const A_CHILD = { children: [sendChild(4, 'inv:1')] };
+const variantA = (entries, tail, result = 'ok') =>
+  afterEnded(P30363(result), entries, [...A_HEAD, ...tail], A_CHILD);
+const S13_30363 = variantA(A_E, A_TAIL);
+const S13_30363_TERMINAL = variantA(A_E, A_TAIL, 'terminal');
+
+// #61: `[sleep s1, ensuring {await s1} {call c1, await c1}]`, path `ended,
+// cancel, cancel, sample:0:0, sample:5:0, sample:8:0, id:7, suspend`. The
+// finalizer's send, issued in K1's work, is a compensation.
+const FIN_SEND_PROGRAM = prog([{ s: 'sleep', op: 's1', ms: 1 },
+  { s: 'ensuring', body: [{ s: 'await', op: 's1' }],
+    finalizer: [{ s: 'call', op: 'c1', result: 'ok' },
+      { s: 'await', op: 'c1' }] }]);
+const FIN_E = [S(), X(), X(), N(0, ok(0)), sleepOf('s1'), S(), N(5, ok(0)),
+  sendOf('c1', 'inv:3'), S(), N(8, ok(0)), idOf(7), attachOf('c1', 'inv:3')];
+const FIN_T = [...TWO_SIGNALS_FIRST, T.fi(4, 'first'), ...jturn(1, 5, 6, 0),
+  T.interrupt('f0', 'cancel', 1), T.release('s1', 'interrupt', 1), T.fi(7, 1),
+  ...jturn(2, 8, 9, 0), T.consume(10), T.ii(11, 10, 'f0')];
+const FIN_CHILD = { children: [sendChild(7, 'inv:3')] };
+const S13_FINALIZER_SEND = afterEnded(FIN_SEND_PROGRAM, FIN_E, FIN_T,
+  FIN_CHILD);
+
+// #61: `[call c1, ensuring {await c1} {sleep s1, await s1}]`, path `ended,
+// cancel, cancel, sample:0:0, sample:5:0, sample:8:0, id:4, suspend`. K1
+// releases c1 (its await is in the ensuring body, outside the finalizer)
+// before its id arrives; when the id is consumed, the executor issues the
+// cancel it owes (S15, section 3).
+const PC = (calls) => prog([...calls.map((op) =>
+  ({ s: 'call', op, result: 'ok' })),
+{ s: 'ensuring', body: [{ s: 'await', op: 'c1' }],
+  finalizer: [{ s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' }] }]);
+const C_E = [S(), X(), X(), N(0, ok(0)), sendOf('c1', 'inv:1'), S(),
+  N(5, ok(0)), sleepOf('s1'), S(), N(8, ok(0))];
+const C_HEAD = [...TWO_SIGNALS_FIRST, T.fi(4, 'first'), ...jturn(1, 5, 6, 0),
+  T.interrupt('f0', 'cancel', 1), T.release('c1', 'interrupt', 1), T.fi(7, 1),
+  ...jturn(2, 8, 9, 0)];
+const C_CHILD = { children: [sendChild(4, 'inv:1', { cancelled: true })] };
+const variantC = (entries, tail) =>
+  afterEnded(PC(['c1']), [...C_E, ...entries], [...C_HEAD, ...tail], C_CHILD);
+const S13_EXECUTOR_CANCEL = variantC([idOf(4), CC(4, 'executor')],
+  [T.consume(10), T.ii(11, 10)]);
+
+// The id of send 4 consumed while the second cancel's turn waits for its
+// sample, and the attach issued then, outside every turn's work.
+const S13_ID_IN_PENDING = afterEnded(P30363('ok'),
+  [...A_E.slice(0, 8), idOf(4), attachOf('c1', 'inv:1'), N(7, ok(0))],
+  [...A_HEAD.slice(0, 14), T.consume(8), T.ii(9, 8, 'f0'), T.consume(10),
+    T.sample(7, 0)], A_CHILD);
+
+// Must fail S13: the second cancel's turn itself delivers, interrupts or has
+// handler code issue a command (parts 2 and 3); then the same events named
+// for that turn but outside its work, after the id and its attach (part 2
+// alone; H1 rejects the label).
+const A_NO_ID = A_E.slice(0, 9);
+const LATER_DELIVERS = variantA(A_NO_ID, [T.deliver('c1', ok('x'), 2)]);
+const LATER_INTERRUPTS = variantA(A_NO_ID,
+  [T.interrupt('f0', 'timeout', 2)]);
+const LATER_ISSUES = variantA([...A_NO_ID, sleepOf('s9')], [T.fi(9, 2)]);
+const ID_THEN_DELIVERS = variantA(A_E,
+  [...A_TAIL, T.deliver('c1', ok('x'), 2)]);
+const ID_THEN_INTERRUPTS = variantA(A_E,
+  [...A_TAIL, T.interrupt('f0', 'timeout', 2)]);
+const A_ID = A_E.slice(0, 10);
+const ID_THEN_HANDLER = variantA([...A_ID, sleepOf('s9')],
+  [T.consume(9), T.fi(10, 2)]);
+// finding 6: handler code in K2's work, split into two negatives.
+const CLOCK_IN_K2 = insertAt(S13_30363, 16, [T.clock(0)]);
+const EXIT_IN_K2 = insertAt(S13_30363, 16, [T.exit('cancelled')]);
+// second look: a clock read after K2's turn event and before its sample,
+// outside every turn's work (H1).
+const CLOCK_BEFORE_SAMPLE = insertAt(S13_30363, 13, [T.clock(0)]);
+
+// Must fail H3: the id owes the attach of c1 under inv:1, for f0; each
+// fixture changes one of the op, the key and the fiber.
+const ID_THEN_OTHER_ATTACH = variantA([...A_ID, attachOf('c2', 'inv:1')],
+  A_TAIL);
+const ID_THEN_WRONG_KEY = variantA([...A_ID, attachOf('c1', 'inv:9')],
+  A_TAIL);
+const lastIssueBy = (fiber) => (h) => {
+  h.attempts[1].trace.at(-1).fiber = fiber;
+};
+// The program declares f1 (never forked), so only the actor is wrong (H0
+// rejects an undeclared fiber, R30).
+const ATTACH_BY_OTHER = edit(S13_30363, (h) => {
+  h.program.fibers.push({ id: 'f1', daemon: false, body: [] });
+  lastIssueBy('f1')(h);
+});
+// D10: the id of the held send consumed, the attach it owes never issued,
+// and no stop: the attempt suspends.
+const D10_NO_ATTACH = variantA(A_ID, [T.consume(9)]);
+// A second id notification of send 4, after the first was consumed and its
+// attach issued, owes nothing.
+const SECOND_ID = variantA([...A_E, N(4, { invocationId: 'k4b' }),
+  attachOf('c1', 'inv:1')], [...A_TAIL, T.consume(11), T.ii(12, 11, 'f0')]);
+// second look: #61's first program with c1 released at K1, inside the
+// region that awaits it, then the cancel its id owes (H4).
+const REGION_RELEASE_30363 = afterEnded(P30363('ok'),
+  [...A_E.slice(0, 10), CC(4, 'executor')],
+  [...A_HEAD.slice(0, 12), T.release('c1', 'interrupt', 1),
+    ...A_HEAD.slice(12), T.consume(9), T.ii(10, 9)],
+  { children: [sendChild(4, 'inv:1', { cancelled: true })] });
+
+// Must fail H3: the id of c1 owes the cancel of c1 (target 4); the executor
+// cancels c2, which f0 still holds.
+const ID_THEN_OTHER_CANCEL = afterEnded(PC(['c1', 'c2']),
+  [S(), X(), X(), N(0, ok(0)), sendOf('c1', 'inv:1'), sendOf('c2', 'inv:2'),
+    S(), N(6, ok(0)), sleepOf('s1'), S(), N(9, ok(0)), idOf(4),
+    CC(5, 'executor')],
+  [...TWO_SIGNALS_FIRST, T.fi(4, 'first'), T.fi(5, 'first'),
+    ...jturn(1, 6, 7, 0), T.interrupt('f0', 'cancel', 1),
+    T.release('c1', 'interrupt', 1), T.fi(8, 1), ...jturn(2, 9, 10, 0),
+    T.consume(11), T.ii(12, 11)],
+  { children: [sendChild(4, 'inv:1'),
+    sendChild(5, 'inv:2', { cancelled: true })] });
+
+// Must fail H3: a result notification of a send (finding 9, STALE_CANCEL as
+// written), consumed and left unconsumed. A send has no result but its id,
+// so the cancel the id owes stays owed and is issued.
+const STALE_CANCEL = variantC([N(4, ok('v')), idOf(4), CC(4, 'executor')],
+  [T.consume(10), T.consume(11), T.ii(12, 11)]);
+const STALE_CANCEL_UNCONSUMED = variantC(
+  [N(4, ok('v')), idOf(4), CC(4, 'executor')], [T.consume(11), T.ii(12, 11)]);
+// Must fail H3: a plain call issued before any cancel signal, released at
+// K1, whose result is consumed before its id: completed, so the id owes no
+// cancel.
+const STALE_CANCEL_CALL = hist(PC(['c1']), [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), X(), S(), N(4, ok(1)),
+    sleepOf('s1'), N(2, ok('v')), idOf(2), CC(2, 'executor')),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 1),
+    T.interrupt('f0', 'cancel', 3), T.release('c1', 'interrupt', 3),
+    T.fi(6, 3), T.consume(7), T.consume(8), T.ii(9, 8)],
+}, 'suspended')], null, [callChild(2, { cancelled: true })]);
+// Must fail H3: the id-shaped notification of a declared sleep owes nothing,
+// though the sleep was released before it was consumed.
+const SLEEP_CANCEL = afterEnded(prog([{ s: 'sleep', op: 's0', ms: 1 },
+  { s: 'ensuring', body: [{ s: 'await', op: 's0' }],
+    finalizer: [{ s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' }] }]),
+[S(), X(), X(), N(0, ok(0)), sleepOf('s0'), S(), N(5, ok(0)), sleepOf('s1'),
+  S(), N(8, ok(0)), idOf(4), CC(4, 'executor')],
+[...TWO_SIGNALS_FIRST, T.fi(4, 'first'), ...jturn(1, 5, 6, 0),
+  T.interrupt('f0', 'cancel', 1), T.release('s0', 'interrupt', 1),
+  T.fi(7, 1), ...jturn(2, 8, 9, 0), T.consume(10), T.ii(11, 10)]);
+// Must fail H3: the owed cancel's cause names a cancel entry, not the id.
+const ID_NAMES_CANCEL = edit(S13_EXECUTOR_CANCEL, (h) => {
+  h.attempts[1].trace.at(-1).cause = byId(1);
+});
+// Must fail H3: the owed cancel issued for a fiber; the executor's cancel
+// acts for none.
+const CANCEL_BY_FIBER = edit(S13_EXECUTOR_CANCEL, lastIssueBy('f0'));
+// Must fail H2: a cancel passed off as handler code (cause fiber), in a
+// turn's work it names, with nothing owing it either (H3).
+const CANCEL_CAUSE_FIBER = variantC([CC(4, 'executor')],
+  [issue(10, null, byF(2))]);
+// Must fail H4: c1 released by f1, a declared fiber that does not hold it.
+// The release is by exit, which f1's later events do not contradict, and
+// the cancel the id then owes is issued, so H4's holder rule alone rejects.
+const RELEASE_BY_OTHER = edit(S13_EXECUTOR_CANCEL, (h) => {
+  h.program.fibers.push({ id: 'f1', daemon: false, body: [ret] });
+  const r = h.attempts[1].trace.find((e) => e.t === 'release');
+  Object.assign(r, { fiber: 'f1', cause: 'exit' });
+});
+
+// --------------------------------------------- #62, K4 and the cut (S14(d))
+
+// K4: `[sleep s1 1ms, ensuring {await s1} {call c1 ok, sleep s2 1ms,
+// race [c1, s2]}]` after `ended, cancel, sample:0:0, sample:4:0`. The
+// finalizer issues the compensation send 6 and sleep 7, then races them.
+const K4_FINALIZER = [{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'sleep', op: 's2', ms: 1 }, { s: 'race', ops: ['c1', 's2'] }];
+const K4 = prog([{ s: 'sleep', op: 's1', ms: 1 },
+  { s: 'ensuring', body: [{ s: 'await', op: 's1' }],
+    finalizer: K4_FINALIZER }]);
+const K4_E = [S(), X(), N(0, ok(0)), sleepOf('s1'), S(), N(4, ok(0)),
+  sendOf('c1', 'inv:3'), sleepOf('s2')];
+const K4_HEAD = [T.turn('first'), T.si(0, 'first'), T.consume(1),
+  T.consume(2), T.sample(0, 0), T.fi(3, 'first'), ...jturn(1, 4, 5, 0),
+  T.interrupt('f0', 'cancel', 1), T.release('s1', 'interrupt', 1),
+  T.fi(6, 1), T.fi(7, 1)];
+const k4 = (entries, tail, program = K4) => afterEnded(program,
+  [...K4_E, ...entries, O('cancelled')], [...K4_HEAD, ...tail],
+  { end: { kind: 'output', at: K4_HEAD.length + tail.length - 1 },
+    outcome: 'cancelled', children: [sendChild(6, 'inv:3')] });
+// The race decided for s2 in turn `turn`: c1 released, the root exits.
+const s2Wins = (turn) => [T.deliver('s2', ok(), turn),
+  T.interrupt('f0', 'race', turn), T.release('c1', 'race', turn),
+  T.exit('cancelled'), LOCAL()];
+const ATTACH_K4 = attachOf('c1', 'inv:3');
+
+// `fire:7, id:6, done:11, sample:9:0`: timeout, id, attach, outcome.
+const K4_TIMEOUT_FIRST = k4([N(7, ok()), S(), idOf(6), ATTACH_K4,
+  N(11, ok('done')), N(9, ok(0))],
+[T.consume(8), T.turn('journal', 8), T.si(9, 8), T.consume(10),
+  T.ii(11, 10, 'f0'), T.consume(12), T.consume(13), T.sample(9, 0),
+  ...s2Wins(8)]);
+// `id:6, fire:7, done:9, sample:11:0`: id, attach, timeout, outcome.
+const K4_ID_FIRST = k4([idOf(6), ATTACH_K4, N(7, ok()), S(),
+  N(9, ok('done')), N(11, ok(0))],
+[T.consume(8), T.ii(9, 8, 'f0'), T.consume(10), T.turn('journal', 10),
+  T.si(11, 10), T.consume(12), T.consume(13), T.sample(11, 0),
+  ...s2Wins(10)]);
+// `id:6, done:9, fire:7, sample:11:0`: id, attach, outcome, timeout.
+const K4_OUTCOME_FIRST_E = [idOf(6), ATTACH_K4, N(9, ok('done')), S(),
+  N(7, ok()), N(11, ok(0))];
+const K4_OUTCOME_HEAD = [T.consume(8), T.ii(9, 8, 'f0'), T.consume(10),
+  T.turn('journal', 10), T.si(11, 10), T.consume(12), T.consume(13),
+  T.sample(11, 0)];
+const K4_OUTCOME_FIRST = k4(K4_OUTCOME_FIRST_E, [...K4_OUTCOME_HEAD,
+  T.deliver('c1', ok('done'), 10), T.interrupt('f0', 'race', 10),
+  T.release('s2', 'race', 10), T.exit('cancelled'), LOCAL()]);
+// `fire:7, sample:9:0`: the send's id is never consumed; no attach (M10),
+// and no cancel: the send is a compensation.
+const K4_NO_ID = k4([N(7, ok()), S(), N(9, ok(0))],
+  [T.consume(8), T.turn('journal', 8), T.si(9, 8), T.consume(10),
+    T.sample(9, 0), ...s2Wins(8)]);
+// Must fail H3: K4_NO_ID with the compensation's id consumed after its
+// legal race release. Nothing is owed (M10, C27), yet an attach (STALE
+// ATTACH) or the executor's cancel (COMP_CANCEL) follows.
+const k4StaleId = (cmd, issued) => afterEnded(K4,
+  [...K4_E, N(7, ok()), S(), N(9, ok(0)), idOf(6), cmd],
+  [...K4_HEAD, T.consume(8), T.turn('journal', 8), T.si(9, 8), T.consume(10),
+    T.sample(9, 0), ...s2Wins(8).slice(0, 3), T.consume(11), issued],
+  { children: [sendChild(6, 'inv:3')] });
+const STALE_ATTACH = k4StaleId(ATTACH_K4, T.ii(12, 11, 'f0'));
+const COMP_CANCEL = k4StaleId(CC(6, 'executor'), T.ii(12, 11));
+
+// Must fail S14(d). The attach's result is consumed first, with no earlier
+// cause queued: its turn applies its sample and the root exits without
+// delivering it; or its fiber releases c1 only after the result reached
+// the head of the queue.
+const OUTCOME_FIRST_LOST = k4(K4_OUTCOME_FIRST_E,
+  [...K4_OUTCOME_HEAD, T.exit('cancelled'), LOCAL()]);
+const RELEASED_AFTER_HEAD = k4(K4_OUTCOME_FIRST_E, [...K4_OUTCOME_HEAD,
+  T.interrupt('f0', 'race', 10), T.release('c1', 'race', 10),
+  T.exit('cancelled'), LOCAL()]);
+// The timeout's turn runs first, but f0 releases s2, not c1, and keeps
+// waiting for c1, whose outcome is then dropped.
+const OWN_FIBER_OTHER_OP = edit(K4_TIMEOUT_FIRST, (h) => {
+  h.attempts[1].trace.find((e) => e.t === 'release' && e.op === 'c1')
+    .op = 's2';
+});
+// RELEASED_AFTER_HEAD with the outcome's turn and its sample left out.
+const RELEASED_NO_TURN = k4([idOf(6), ATTACH_K4, N(9, ok('done')),
+  N(7, ok())], [T.consume(8), T.ii(9, 8, 'f0'), T.consume(10), T.consume(11),
+  T.interrupt('f0', 'race', 11), T.release('c1', 'race', 11),
+  T.exit('cancelled'), LOCAL()]);
+// K4_TIMEOUT_FIRST with a cancel signal consumed after the timeout's
+// delivery and before c1's release: the race resumed, so the timeout's
+// turn had ended. Labelled with the timeout's turn, the release lies
+// outside the work it names (H1); labelled with the later entry, it no
+// longer excuses the outcome (S14(d) clause 2).
+const consumeBeforeRelease = (turn) => k4([N(7, ok()), S(), idOf(6),
+  ATTACH_K4, N(11, ok('done')), N(9, ok(0)), X()],
+[T.consume(8), T.turn('journal', 8), T.si(9, 8), T.consume(10),
+  T.ii(11, 10, 'f0'), T.consume(12), T.consume(13), T.sample(9, 0),
+  T.deliver('s2', ok(), 8), T.consume(14), T.interrupt('f0', 'race', turn),
+  T.release('c1', 'race', turn), T.exit('cancelled'), LOCAL()]);
+const CONSUME_BEFORE_RELEASE = consumeBeforeRelease(8);
+const CONSUME_BEFORE_RELEASE_LATER = consumeBeforeRelease(14);
+// Must fail H6 and S14(d): K4_OUTCOME_FIRST's outcome delivered, in R's turn
+// with R's op and value, to f1, which does not hold c1; the attempt crashes
+// right after, so nothing else in it can fail.
+const WRONG_DELIVERY_FIBER = edit(k4(K4_OUTCOME_FIRST_E, [...K4_OUTCOME_HEAD,
+  T.deliver('c1', ok('done'), 10, 'f1')]), (h) => {
+  h.program.fibers.push({ id: 'f1', daemon: true, body: [ret] });
+  const a = h.attempts[1];
+  a.journalOut = a.journalOut.filter((e) => e.e !== 'output');
+  a.end.kind = 'crashed';
+  h.outcome = null;
+});
+
+// Must fail S14(d). s3's result is consumed before the attach's, and its
+// turn delivers s3 to the daemon f1, which releases s4. The finalizer is
+// still awaiting c1, yet the root exits without its outcome. Then the same
+// with f1 releasing c1, which it does not hold (H4 too).
+const OTHER_FIBER_PROGRAM = prog([{ s: 'fork', fiber: 'f1' },
+  { s: 'sleep', op: 's1', ms: 1 },
+  { s: 'ensuring', body: [{ s: 'await', op: 's1' }],
+    finalizer: [{ s: 'call', op: 'c1', result: 'ok' },
+      { s: 'await', op: 'c1' }] }],
+[{ s: 'sleep', op: 's3', ms: 1 }, { s: 'sleep', op: 's4', ms: 2 },
+  { s: 'race', ops: ['s3', 's4'] }], true);
+const otherFiber = (release) => hist(OTHER_FIBER_PROGRAM, [att({
+  journalOut: J(S(), X(), N(0, ok(0)), sleepOf('s1'), sleepOf('s3'),
+    sleepOf('s4', 2), S(), N(6, ok(0)), sendOf('c1', 'inv:5'), N(4, ok()),
+    S(), idOf(8), attachOf('c1', 'inv:5'), N(12, ok('done')), N(10, ok(0)),
+    O('cancelled')),
+  trace: [T.turn('first'), T.si(0, 'first'), T.consume(1), T.consume(2),
+    T.sample(0, 0), T.fi(3, 'first'), T.fi(4, 'first', 'f1'),
+    T.fi(5, 'first', 'f1'), ...jturn(1, 6, 7, 0),
+    T.interrupt('f0', 'cancel', 1), T.release('s1', 'interrupt', 1),
+    T.fi(8, 1), T.consume(9), T.turn('journal', 9), T.si(10, 9),
+    T.consume(11), T.ii(12, 11, 'f0'), T.consume(13), T.consume(14),
+    T.sample(10, 0), T.deliver('s3', ok(), 9, 'f1'),
+    T.interrupt('f1', 'race', 9), release, T.exit('cancelled'), LOCAL()],
+})], 'cancelled', [sendChild(8, 'inv:5', { attempt: 0 })]);
+const OTHER_FIBER_RELEASES = otherFiber(T.release('s4', 'race', 9, 'f1'));
+const OTHER_FIBER_RELEASES_C1 = otherFiber(T.release('c1', 'race', 9, 'f1'));
+
+// #62, the cut attempt: f0 `[fork f1, sleep s1 1ms, ensuring {await s1}
+// {call c1 ok, await c1}]`, f1 `[call c2 ok, await c2]`, path `cancel,
+// sample:0:0, ended, sample:5:0, id:7, done:9, <cut>`. K1 interrupts the
+// root only; f1 would be interrupted (exit) when the root's body ends,
+// which the cut comes before, so f1 keeps c2.
+const K9_FINALIZER = [{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'await', op: 'c1' }];
+const k9Program = (finalizer) => prog([{ s: 'fork', fiber: 'f1' },
+  { s: 'sleep', op: 's1', ms: 1 },
+  { s: 'ensuring', body: [{ s: 'await', op: 's1' }], finalizer }],
+[{ s: 'call', op: 'c2', result: 'ok' }, { s: 'await', op: 'c2' }]);
+const K9 = k9Program(K9_FINALIZER);
+const K9_E0 = [S(), X(), N(0, ok(0)), sleepOf('s1'), sendOf('c2', 'inv:2'),
+  S()];
+const K9_T0 = [T.turn('first'), T.si(0, 'first'), T.consume(1), T.consume(2),
+  T.sample(0, 0), T.fi(3, 'first'), T.fi(4, 'first', 'f1')];
+const K9_E1 = [...K9_E0, N(5, ok(0)), sendOf('c1', 'inv:4'), idOf(7),
+  attachOf('c1', 'inv:4'), N(9, ok('done')), S()];
+const K9_T1 = [...K9_T0, ...jturn(1, 5, 6, 0), T.interrupt('f0', 'cancel', 1),
+  T.release('s1', 'interrupt', 1), T.fi(7, 1), T.consume(8),
+  T.ii(9, 8, 'f0'), T.consume(10), T.turn('journal', 10), T.si(11, 10)];
+const cutK9 = (kind, entries = [], tail = [], program = K9) => {
+  const trace = [...K9_T1, ...tail];
+  const killed = kind === 'killed';
+  return hist(program, [att({ journalOut: J(...K9_E0),
+    trace: [...K9_T0, T.turn('journal', 1), T.si(5, 1)],
+    end: { kind: 'ended', at: 8 } }),
+  att({ n: 1, journalIn: J(...K9_E0), journalOut: J(...K9_E1, ...entries),
+    trace, end: { kind, at: trace.length - 1 } })], null,
+  [sendChild(4, 'inv:2', { attempt: 0, killed }),
+    sendChild(7, 'inv:4', { killed })]);
+};
+const CUT_KILLED = cutK9('killed');
+const CUT_CRASHED = cutK9('crashed');
+const CUT_ENDED = cutK9('ended');
+// The attempt stops in R's turn's work, after its sample, before the
+// delivery (ruling 16): S14(d) clause 4 and H6 accept it.
+const CUT_AFTER_OWN_SAMPLE = cutK9('killed', [N(11, ok(0))],
+  [T.consume(12), T.sample(11, 0)]);
+// Must fail S14(d): the work moves visibly past R's turn (the race consumes
+// f1's id, which owes an attach; the kill comes right after that consume,
+// which excuses it) without delivering R.
+const PAST_OWN_SAMPLE = [[N(11, ok(0)), idOf(4)],
+  [T.consume(12), T.sample(11, 0), T.consume(13)]];
+const CUT_PAST_OWN_SAMPLE = cutK9('killed', ...PAST_OWN_SAMPLE);
+// Must fail S14(d): the same, with the finalizer's call and await inside an
+// uninterruptible region and f0 interrupted after the send. S14(d) ignores
+// interrupts: only a release shows that a fiber stopped waiting.
+const INTERRUPTED_STILL_AWAITING = edit(cutK9('killed', ...PAST_OWN_SAMPLE,
+  k9Program([{ s: 'uninterruptible', body: K9_FINALIZER }])), (h) => {
+  const a = h.attempts[1];
+  const send = a.trace.findIndex((e) => e.t === 'issue' && e.cmdIdx === 7);
+  a.trace.splice(send + 1, 0, T.interrupt('f0', 'timeout', 1));
+  a.end.at += 1;
+});
+// Must fail H5: K1 interrupts f1 too, which then releases c2.
+const CANCEL_INTERRUPTS_CHILD = edit(CUT_KILLED, (h) => {
+  const a = h.attempts[1];
+  const k = a.trace.findIndex((e) => e.t === 'interrupt');
+  a.trace.splice(k + 1, 0, T.interrupt('f1', 'cancel', 1),
+    T.release('c2', 'interrupt', 1, 'f1'));
+  a.end.at += 2;
+});
+
+// A daemon's compensation (finding 4, ruling 11): f0 `[fork f1, ensuring
+// {sleep s1, await s1} {sleep s3, await s3}, return]`, daemon f1 `[sleep
+// s2, await s2, call c1, await c1]`. K1 interrupts the root; f1's send
+// in s2's later turn is a compensation; its result R (16) is consumed while
+// s3's turn waits for its sample and is still queued when the root exits;
+// closing interrupts f1, which releases c1. No executor cancel follows.
+const daemonComp = (daemon) => prog([{ s: 'fork', fiber: 'f1' },
+  { s: 'ensuring',
+    body: [{ s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' }],
+    finalizer: [{ s: 'sleep', op: 's3', ms: 1 }, { s: 'await', op: 's3' }] },
+  ret],
+[{ s: 'sleep', op: 's2', ms: 1 }, { s: 'await', op: 's2' },
+  { s: 'call', op: 'c1', result: 'ok' }, { s: 'await', op: 'c1' }], daemon);
+const DC_E = [S(), N(0, ok(0)), sleepOf('s1'), sleepOf('s2'), X(), S(),
+  N(5, ok(0)), sleepOf('s3'), N(3, ok()), S(), N(9, ok(1)),
+  sendOf('c1', 'inv:6'), idOf(11), attachOf('c1', 'inv:6')];
+const DC_HEAD = [...first(), T.fi(2, 'first'), T.fi(3, 'first', 'f1'),
+  T.consume(4), ...jturn(4, 5, 6, 0), T.interrupt('f0', 'cancel', 4),
+  T.release('s1', 'interrupt', 4), T.fi(7, 4), T.consume(8),
+  ...jturn(8, 9, 10, 1), T.deliver('s2', ok(), 8, 'f1'), T.fi(11, 8, 'f1'),
+  T.consume(12), T.ii(13, 12, 'f1')];
+const DC_CLOSING = [T.exit('cancelled'), LOCAL(),
+  T.interrupt('f1', 'closing', 'local'),
+  T.release('c1', 'interrupt', 'local', 'f1')];
+const daemonCompHist = (daemon, entries, tail) => hist(daemonComp(daemon),
+  [att({ journalOut: J(...DC_E, ...entries, O('cancelled')),
+    trace: [...DC_HEAD, ...tail, ...DC_CLOSING] })],
+  'cancelled', [sendChild(11, 'inv:6', { attempt: 0 })]);
+const DC_QUEUED = [[N(7, ok()), S(), N(13, ok('done')), N(15, ok(1))],
+  [T.consume(14), T.turn('journal', 14), T.si(15, 14), T.consume(16),
+    T.consume(17), T.sample(15, 1), T.deliver('s3', ok(), 14)]];
+const DAEMON_COMP_AT_CLOSING = daemonCompHist(true, ...DC_QUEUED);
+// Must fail S14(d) clause 3: the same, with f1 not a daemon.
+const DAEMON_COMP_NOT_DAEMON = daemonCompHist(false, ...DC_QUEUED);
+// Must fail S14(d) clause 3: R (14) is consumed before s3's completion (15),
+// and s3's turn, above R, begins before the root exits.
+const DAEMON_COMP_TURN_ABOVE = daemonCompHist(true,
+  [N(13, ok('done')), N(7, ok()), S(), N(16, ok(1))],
+  [T.consume(14), T.consume(15), T.turn('journal', 15), T.si(16, 15),
+    T.consume(17), T.sample(16, 1), T.deliver('s3', ok(), 15)]);
+
+// finding 3 (and ruling 15): CANCEL_PROGRAM with a daemon f1 whose run
+// fails retryably. The compensation's result R (10) gets its turn; the
+// freeze comes while R's sample is pending, or after it is applied and
+// before the delivery: a done, a retryable settle, then the freeze.
+const FROZEN_PROGRAM = prog([{ s: 'fork', fiber: 'f1' },
+  ...CANCEL_PROGRAM.fibers[0].body],
+[{ s: 'run', op: 'r1', behaviour: 'retryable' }, { s: 'await', op: 'r1' }],
+true);
+const FROZEN_E = [S(), N(0, ok(0)), sleepOf('s1', 2), C('run', 'r1'), X(),
+  S(), N(5, ok(0)), sendOf('c1', 'inv:4'), idOf(7), attachOf('c1', 'inv:4'),
+  N(9, ok('done')), S()];
+const FROZEN_HEAD = [...first(), T.fi(2, 'first'), T.fi(3, 'first', 'f1'),
+  T.wrapper('r1', 3), T.enter('r1', 3), T.consume(4), ...jturn(4, 5, 6, 0),
+  T.interrupt('f0', 'cancel', 4), T.release('s1', 'interrupt', 4), T.fi(7, 4),
+  T.consume(8), T.ii(9, 8, 'f0'), T.consume(10), T.turn('journal', 10),
+  T.si(11, 10)];
+const R1_FAILS = [T.done('r1', 3, 'retryable'), T.settle('r1', 3, 'retryable'),
+  T.freeze(), T.propose('r1', 3, 'retryable')];
+const frozenComp = (entries, tail) => hist(FROZEN_PROGRAM, [one({
+  journalOut: J(...FROZEN_E, ...entries), trace: [...FROZEN_HEAD, ...tail],
+  effects: [eff('r1', 'retryable')] }, 'retry')], null,
+[sendChild(7, 'inv:4', { attempt: 0 })]);
+const FREEZE_BEFORE_R_SAMPLE = frozenComp([], R1_FAILS);
+const FREEZE_IN_R_WORK = frozenComp([N(11, ok(0))],
+  [T.consume(12), T.sample(11, 0), ...R1_FAILS]);
+
+// N5: R consumed while K2's sample is pending; the attempt suspends.
+const R_WHILE_SAMPLE_PENDING = hist(CANCEL_PROGRAM, [one({
+  journalOut: J(...CANCEL_HEAD_J, X(), S(), N(8, ok('done'))),
+  trace: [...CANCEL_HEAD_T, T.consume(9), T.turn('journal', 9), T.si(10, 9),
+    T.consume(11)] }, 'suspended')], null, COMP_CHILD);
+// C7, must fail S14(d): R consumed with no turn and no sample pending, while
+// f0 still holds c1; the attempt suspends.
+const R_SUSPENDED_NO_TURN = afterEnded(FIN_SEND_PROGRAM,
+  [...FIN_E, N(11, ok('done'))], [...FIN_T, T.consume(12)], FIN_CHILD);
+// pair for F3: R's turn applies its sample, and the attempt suspends
+// without delivering R (H6 and S14(d)).
+const R_APPLIED_SUSPENDS = hist(FROZEN_PROGRAM, [one({
+  journalOut: J(...FROZEN_E, N(11, ok(0))),
+  trace: [...FROZEN_HEAD, T.consume(12), T.sample(11, 0)],
+  effects: [eff('r1', null)] }, 'suspended')], null,
+[sendChild(7, 'inv:4', { attempt: 0 })]);
+
+// --------------------------------------- Appendix A's review histories
+
+// finding 1: a run with a deadline whose result is consumed first; the
+// deadline sleep is no operation, so nothing holds it at Output.
+const DEADLINE2 = prog([{ s: 'run', op: 'r1', behaviour: 'ok', deadline: 2 },
+  { s: 'await', op: 'r1' }, ret]);
+const RUN_DEADLINE_OUTPUT = hist(DEADLINE2, [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'),
+    C('sleep', 'deadline', { ms: 2 }), N(2, ok('v')), S(), N(5, ok(1)),
+    O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.di(3, 2), T.consume(4),
+    ...jturn(4, 5, 6, 1), T.deliver('r1', ok('v'), 4), T.exit('success'),
+    LOCAL()],
+  effects: [eff('r1', 'ok')] })], 'success');
+// Must fail H2: the same run issued with no deadline sleep at all.
+const RUN_WITHOUT_DEADLINE = hist(DEADLINE2, [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), N(2, ok('v')), S(),
+    N(4, ok(1)), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 1),
+    T.deliver('r1', ok('v'), 3), T.exit('success'), LOCAL()],
+  effects: [eff('r1', 'ok')] })], 'success');
+// 3f0cf20: a run whose deadline is at least the inactivity limit is refused
+// before it is issued: no run, no deadline sleep, a defect.
+const DEADLINE_REFUSED = hist(DEADLINE2, [one({
+  journalOut: J(S(), N(0, ok(0)), O('defect')),
+  trace: [...first(), T.exit('defect'), LOCAL()] })], 'defect');
+
+// finding 1: two runs with different deadlines; each deadline sleep names
+// its own run. The control swaps the two `run` fields (H1).
+const TWO_DEADLINES = hist(prog([
+  { s: 'run', op: 'r1', behaviour: 'ok', deadline: 1 },
+  { s: 'run', op: 'r2', behaviour: 'ok', deadline: 2 },
+  { s: 'await', op: 'r1' }, { s: 'await', op: 'r2' }, ret]), [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'),
+    C('sleep', 'deadline', { ms: 1 }), C('run', 'r2'),
+    C('sleep', 'deadline', { ms: 2 }), N(2, ok('a')), N(4, ok('b')), S(),
+    N(8, ok(1)), S(), N(10, ok(2)), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.di(3, 2), T.fi(4, 'first'),
+    T.di(5, 4), T.consume(6), T.turn('journal', 6), T.si(8, 6), T.consume(7),
+    T.consume(9), T.sample(8, 1), T.deliver('r1', ok('a'), 6),
+    ...jturn(7, 10, 11, 2), T.deliver('r2', ok('b'), 7), T.exit('success'),
+    LOCAL()],
+  effects: [eff('r1', 'ok'), eff('r2', 'ok')] })], 'success');
+const TWO_DEADLINES_SWAPPED = edit(TWO_DEADLINES, (h) => {
+  const t = h.attempts[0].trace;
+  t[5].cause = byD(4);
+  t[7].cause = byD(2);
+});
+
+// finding 2: the root returns while non-daemon f1 awaits c1 inside a region:
+// f1's exit interrupt takes effect where the region ends; the root's exit
+// is reported in c1's turn, once f1 has ended.
+const REGION_AT_RETURN = hist(prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'call', op: 'c1', result: 'ok' },
+    { s: 'uninterruptible', body: [{ s: 'await', op: 'c1' }] }]), [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), idOf(2), N(2, ok('v')), S(),
+    N(5, ok(1)), O('success')),
+  trace: [...first(), T.fi(2, 'first', 'f1'),
+    T.interrupt('f1', 'exit', 'first'), T.consume(3), T.consume(4),
+    ...jturn(4, 5, 6, 1), T.deliver('c1', ok('v'), 4, 'f1'),
+    T.exit('success'), LOCAL()] })], 'success', [callChild(2)]);
+
+// finding 5, must fail H3 and S15: the root releases c1 by `race` before its
+// id arrives, and Output is written with c1 never cancelled. The id is left
+// unrecorded, so only the output rule decides.
+const RACE_NO_CANCEL = hist(prog([{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'sleep', op: 's1', ms: 0 }, { s: 'race', ops: ['c1', 's1'] }, ret]),
+[one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), sleepOf('s1', 0),
+    N(3, ok()), S(), N(5, ok(0)), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+    ...jturn(4, 5, 6, 0), T.deliver('s1', ok(), 4),
+    T.interrupt('f0', 'race', 4), T.release('c1', 'race', 4),
+    T.exit('success'), LOCAL()] })], 'success', [callChild(2)]);
+
+// finding 7, must fail H4: f1 releases c1 with cause `interrupt` inside the
+// region that issued and awaits it.
+const REGION_RELEASE = hist(prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'uninterruptible', body: [{ s: 'call', op: 'c1', result: 'ok' },
+    { s: 'await', op: 'c1' }] }]), [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1')),
+  trace: [...first(), T.fi(2, 'first', 'f1'),
+    T.interrupt('f1', 'exit', 'first'),
+    T.release('c1', 'interrupt', 'first', 'f1')] }, 'suspended')], null,
+[callChild(2)]);
+
+// finding 8, must fail H5: the root interrupted with `timeout` in c1's 409
+// turn.
+const TIMEOUT_IN_409 = insertAt(CALL409, 12,
+  [T.interrupt('f0', 'timeout', 4)], 0);
+
+// finding 10: a daemon alive at the root's exit; closing interrupts it in
+// its local turn and it releases its sleep.
+const DAEMON_SLEEP = prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' }], true);
+const DAEMON_AT_CLOSING = hist(DAEMON_SLEEP, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), O('success')),
+  trace: [...first(), T.fi(2, 'first', 'f1'), T.exit('success'), LOCAL(),
+    T.interrupt('f1', 'closing', 'local'),
+    T.release('s1', 'interrupt', 'local', 'f1')] })], 'success');
+
+// finding 12: a cancel signal, then a crash or the freeze before K1's
+// sample is applied.
+const SLEEP1 = prog([{ s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' },
+  ret]);
+const CANCEL_THEN_CRASH = hist(SLEEP1, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), X(), S()),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), T.turn('journal', 3),
+    T.si(4, 3)] }, 'crashed')]);
+const CANCEL_THEN_FREEZE = hist(prog([
+  { s: 'run', op: 'r1', behaviour: 'retryable' },
+  { s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' },
+  { s: 'await', op: 'r1' }, ret]), [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), sleepOf('s1'), X(), S()),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.wrapper('r1', 2),
+    T.enter('r1', 2), T.consume(4), T.turn('journal', 4), T.si(5, 4),
+    T.done('r1', 2, 'retryable'), T.settle('r1', 2, 'retryable'), T.freeze(),
+    T.propose('r1', 2, 'retryable')],
+  effects: [eff('r1', 'retryable')] }, 'retry')]);
+// second look: K1's sample applied, then a crash before the root's
+// interrupt.
+const K1_APPLIED_CRASH = edit(CUT_AFTER_SAMPLE, (h) => {
+  h.attempts[0].end.kind = 'crashed';
+});
+
+// finding 16: the attempt ends while a journal turn's sample is pending.
+// finding 17, must fail H6: the same with the sample applied and nothing
+// delivered.
+const PENDING_J = [S(), N(0, ok(0)), sleepOf('s1'), N(2, ok()), S()];
+const PENDING_T = [...first(), T.fi(2, 'first'), T.consume(3),
+  T.turn('journal', 3), T.si(4, 3)];
+const PENDING_SAMPLE_END = hist(SLEEP1, [one({ journalOut: J(...PENDING_J),
+  trace: PENDING_T }, 'suspended')]);
+const APPLIED_NO_DELIVERY = hist(SLEEP1, [one({
+  journalOut: J(...PENDING_J, N(4, ok(1))),
+  trace: [...PENDING_T, T.consume(5), T.sample(4, 1)] }, 'suspended')]);
+
+// second look, 3f0cf20: a daemon's start refused at closing. f1 runs its
+// region after closing's interrupt and its sleep is refused: a violation,
+// no issue, no delivery. Then the same with the defect delivered (H6), the
+// refusal in the latching turn's work after `rootExit` (pass), and a
+// refusal that is itself the latch (H6).
+const REFUSE_PROGRAM = prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'uninterruptible', body: [{ s: 'sleep', op: 's1', ms: 1 },
+    { s: 'await', op: 's1' }] }], true);
+const refused = (trace) => hist(REFUSE_PROGRAM, [one({
+  journalOut: J(S(), N(0, ok(0)), O('defect')), trace })], 'defect');
+const REFUSED_AT_CLOSING = refused([...first(), T.exit('success'), LOCAL(),
+  T.interrupt('f1', 'closing', 'local'), T.violation('refusedAtClosing')]);
+const REFUSED_THEN_DELIVERED = refused([...first(), T.exit('success'),
+  LOCAL(), T.interrupt('f1', 'closing', 'local'),
+  T.violation('refusedAtClosing'),
+  T.deliver('s1', { terminal: 'defect' }, 'local', 'f1')]);
+const REFUSED_IN_LATCHING_TURN = refused([...first(), T.exit('success'),
+  T.violation('refusedAtClosing'), LOCAL(),
+  T.interrupt('f1', 'closing', 'local')]);
+const REFUSED_EARLY = refused([...first(), T.violation('refusedAtClosing'),
+  T.exit('defect'), LOCAL()]);
+// Ruling 20, must fail H6: in the latching turn's work after the latch, an
+// ordinary result delivered (a violation latches before the delivery), and
+// a declared start issued (after `rootExit`).
+const LATCH_THEN_DELIVER = hist(prog([{ s: 'sleep', op: 's1', ms: 0 },
+  { s: 'await', op: 's1' }, ret]), [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1', 0), N(2, ok()), S(),
+    N(4, ok(0))),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 0),
+    T.violation('other'), T.deliver('s1', ok(), 3)] }, 'crashed')]);
+const LATCH_THEN_START = hist(DAEMON_SLEEP, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), O('success')),
+  trace: [...first(), T.exit('success'), T.fi(2, 'first', 'f1'), LOCAL(),
+    T.interrupt('f1', 'closing', 'local'),
+    T.release('s1', 'interrupt', 'local', 'f1')] })], 'success');
+
+// N1: `[call c1, sleep s1 0, sleep s2 1, race [s1, s2], await c1, return]`.
+// s1 wins in its turn; c1 stays held and is delivered later. The negative
+// also releases c1 by `interrupt` in s1's turn, which a race loss does not
+// allow (H4), and the executor cancels c1.
+const N1_PROGRAM = prog([{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'sleep', op: 's1', ms: 0 }, { s: 'sleep', op: 's2', ms: 1 },
+  { s: 'race', ops: ['s1', 's2'] }, { s: 'await', op: 'c1' }, ret]);
+const N1_E = [S(), N(0, ok(0)), callOf('c1'), sleepOf('s1', 0), sleepOf('s2'),
+  N(3, ok()), S(), N(6, ok(0)), idOf(2)];
+const N1_HEAD = [...first(), T.fi(2, 'first'), T.fi(3, 'first'),
+  T.fi(4, 'first'), T.consume(5), ...jturn(5, 6, 7, 0),
+  T.deliver('s1', ok(), 5), T.interrupt('f0', 'race', 5),
+  T.release('s2', 'race', 5)];
+const RACE_KEEPS_CALL = hist(N1_PROGRAM, [one({
+  journalOut: J(...N1_E, N(2, ok('v')), S(), N(10, ok(1)), O('success')),
+  trace: [...N1_HEAD, T.consume(8), T.consume(9), ...jturn(9, 10, 11, 1),
+    T.deliver('c1', ok('v'), 9), T.exit('success'), LOCAL()] })], 'success',
+[callChild(2)]);
+const RACE_RELEASES_CALL = hist(N1_PROGRAM, [one({
+  journalOut: J(...N1_E, CC(2, 'executor')),
+  trace: [...N1_HEAD, T.release('c1', 'interrupt', 5), T.consume(8),
+    T.ii(9, 8)] }, 'suspended')], null, [callChild(2, { cancelled: true })]);
+
+// N2: `f0: [fork f1, return]`, non-daemon `f1: [call c1, uninterruptible
+// {await c1}]`. The root's body ends at once (f1's exit interrupt), a cancel
+// is consumed before the root's exit is reported, and K1 interrupts
+// nothing (ruling 6, revised); the root's own outcome is reported. The
+// negative interrupts the root in K1's work (H5, S13 part 1).
+const N2_PROGRAM = prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'call', op: 'c1', result: 'ok' },
+    { s: 'uninterruptible', body: [{ s: 'await', op: 'c1' }] }]);
+const exitBeforeK1 = (k1) => hist(N2_PROGRAM, [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), X(), S(), N(4, ok(0)),
+    idOf(2), N(2, ok('v')), S(), N(8, ok(1)), O('success')),
+  trace: [...first(), T.fi(2, 'first', 'f1'),
+    T.interrupt('f1', 'exit', 'first'), T.consume(3), ...jturn(3, 4, 5, 0),
+    ...k1, T.consume(6), T.consume(7), ...jturn(7, 8, 9, 1),
+    T.deliver('c1', ok('v'), 7, 'f1'), T.exit('success'), LOCAL()] })],
+'success', [callChild(2)]);
+const EXIT_BEFORE_K1 = exitBeforeK1([]);
+const CANCEL_AFTER_EXIT = exitBeforeK1([T.interrupt('f0', 'cancel', 3)]);
+
+// N3: daemon `f1: [call c1, sleep s1 1, await s1]`, the root returns.
+// Closing interrupts f1, which releases s1 (interrupt) and then c1 (exit);
+// c1's cancel follows its id. Must fail: closing never interrupts f1 (H5);
+// f1 is interrupted but Output comes before its releases (C1, H4); closing's
+// local turn left out altogether (D1, H1).
+const N3_PROGRAM = prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'call', op: 'c1', result: 'ok' }, { s: 'sleep', op: 's1', ms: 1 },
+    { s: 'await', op: 's1' }], true);
+const N3_J = [S(), N(0, ok(0)), callOf('c1'), sleepOf('s1')];
+const N3_HEAD = [...first(), T.fi(2, 'first', 'f1'), T.fi(3, 'first', 'f1'),
+  T.exit('success')];
+const n3 = (tail, extra = [], cancelled = false) => hist(N3_PROGRAM, [one({
+  journalOut: J(...N3_J, ...extra, O('success')),
+  trace: [...N3_HEAD, ...tail] })], 'success',
+[callChild(2, { cancelled })]);
+const CLOSING_RELEASES = n3([LOCAL(), T.interrupt('f1', 'closing', 'local'),
+  T.release('s1', 'interrupt', 'local', 'f1'),
+  T.release('c1', 'exit', 'local', 'f1'), T.consume(4), T.ii(5, 4)],
+[idOf(2), CC(2, 'executor')], true);
+const NO_CLOSING_INTERRUPT = n3([LOCAL()]);
+const OUTPUT_BEFORE_RELEASES = n3([LOCAL(),
+  T.interrupt('f1', 'closing', 'local')]);
+const NO_LOCAL_TURN = n3([]);
+
+// C2: `f0: [call c1, call c2, ensuring {uninterruptible {await c1}} {sleep
+// s1 0, await s1}, return]`. K1 interrupts f0 inside the region; after c1's
+// delivery the finalizer runs, then f0's body ends and releases c2 (exit);
+// c2's id was recorded before K1, so the release owes the executor's cancel
+// in the same turn's work. The negative releases c2 before the finalizer
+// runs: f0 then issues s1 after its exit release (H4).
+const C2_PROGRAM = prog([{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'call', op: 'c2', result: 'ok' },
+  { s: 'ensuring',
+    body: [{ s: 'uninterruptible', body: [{ s: 'await', op: 'c1' }] }],
+    finalizer: [{ s: 'sleep', op: 's1', ms: 0 }, { s: 'await', op: 's1' }] },
+  ret]);
+const C2_E = [S(), N(0, ok(0)), callOf('c1'), callOf('c2'), idOf(3), X(), S(),
+  N(6, ok(0)), N(2, ok('a')), S(), N(9, ok(1))];
+const C2_HEAD = [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+  T.consume(5), ...jturn(5, 6, 7, 0), T.interrupt('f0', 'cancel', 5),
+  T.consume(8), ...jturn(8, 9, 10, 1), T.deliver('c1', ok('a'), 8)];
+const c2Hist = (entries, tail) => hist(C2_PROGRAM, [one({
+  journalOut: J(...C2_E, ...entries, O('cancelled')),
+  trace: [...C2_HEAD, ...tail, T.exit('cancelled'), LOCAL()] })],
+'cancelled', [callChild(2), callChild(3, { cancelled: true })]);
+const REGION_FINALIZER = c2Hist(
+  [sleepOf('s1', 0), N(11, ok()), S(), N(13, ok(1)), CC(3, 'executor')],
+  [T.fi(11, 8), T.consume(12), ...jturn(12, 13, 14, 1),
+    T.deliver('s1', ok(), 12), T.release('c2', 'exit', 12), T.ri(15, 12)]);
+const EXIT_BEFORE_FINALIZER = c2Hist(
+  [CC(3, 'executor'), sleepOf('s1', 0), N(12, ok()), S(), N(14, ok(1))],
+  [T.release('c2', 'exit', 8), T.ri(11, 8), T.fi(12, 8), T.consume(13),
+    ...jturn(13, 14, 15, 1), T.deliver('s1', ok(), 13)]);
+
+// C4: `[sleep s1 0, sleep s2 1, call c1, await c1, race [s1, s2], return]`.
+// s1 is delivered in its turn while f0 awaits c1; in c1's turn f0 reaches
+// the race, already won, and releases s2.
+const EARLIER_WINNER = hist(prog([{ s: 'sleep', op: 's1', ms: 0 },
+  { s: 'sleep', op: 's2', ms: 1 }, { s: 'call', op: 'c1', result: 'ok' },
+  { s: 'await', op: 'c1' }, { s: 'race', ops: ['s1', 's2'] }, ret]), [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1', 0), sleepOf('s2'),
+    callOf('c1'), N(2, ok()), S(), N(6, ok(0)), idOf(4), N(4, ok('v')), S(),
+    N(10, ok(1)), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.fi(4, 'first'),
+    T.consume(5), ...jturn(5, 6, 7, 0), T.deliver('s1', ok(), 5),
+    T.consume(8), T.consume(9), ...jturn(9, 10, 11, 1),
+    T.deliver('c1', ok('v'), 9), T.interrupt('f0', 'race', 9),
+    T.release('s2', 'race', 9), T.exit('success'), LOCAL()] })], 'success',
+[callChild(4)]);
+
+// D2: `[sleep a 0, sleep b 3, sleep c 0, sleep d 3, race [a, b], race [c,
+// d], return]`; b and d are linked sleeps, so only their first links (2 ms)
+// are issued. c is delivered first; in a's turn f0 settles both races, two
+// interrupt-release pairs. The negative groups the same four events.
+const D2_PROGRAM = prog([{ s: 'sleep', op: 'a', ms: 0 },
+  { s: 'sleep', op: 'b', ms: 3 }, { s: 'sleep', op: 'c', ms: 0 },
+  { s: 'sleep', op: 'd', ms: 3 }, { s: 'race', ops: ['a', 'b'] },
+  { s: 'race', ops: ['c', 'd'] }, ret]);
+const d2 = (pairs) => hist(D2_PROGRAM, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('a', 0), sleepOf('b', 2),
+    sleepOf('c', 0), sleepOf('d', 2), N(4, ok()), N(2, ok()), S(),
+    N(8, ok(0)), S(), N(10, ok(0)), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.fi(4, 'first'),
+    T.fi(5, 'first'), T.consume(6), T.turn('journal', 6), T.si(8, 6),
+    T.consume(7), T.consume(9), T.sample(8, 0), T.deliver('c', ok(), 6),
+    ...jturn(7, 10, 11, 0), T.deliver('a', ok(), 7), ...pairs,
+    T.exit('success'), LOCAL()] })], 'success');
+const raceInt = () => T.interrupt('f0', 'race', 7);
+const raceRel = (op) => T.release(op, 'race', 7);
+const TWO_RACES = d2([raceInt(), raceRel('b'), raceInt(), raceRel('d')]);
+const RACES_GROUPED = d2([raceInt(), raceInt(), raceRel('b'), raceRel('d')]);
+
+// E2, must fail H1: a foreign resume in otherwise valid closing work.
+const FOREIGN = hist(SLEEP1, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), X(), S(), N(4, ok(0)),
+    O('defect')),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 0),
+    T.interrupt('f0', 'cancel', 3), T.release('s1', 'interrupt', 3),
+    T.exit('cancelled'), LOCAL(), T.violation('foreign')] })], 'defect');
+
+// N4 (ruling 19): a genuine mismatch whose last issue is a run with a
+// deadline: the attempt ends before the deadline sleep. journalIn holds a
+// different command at index 2. E10, must fail H1: the same end marked
+// mismatch, with the journal holding the very command issued.
+const DEADLINE1 = prog([{ s: 'run', op: 'r1', behaviour: 'ok', deadline: 1 },
+  { s: 'await', op: 'r1' }, ret]);
+const mismatchAt = (journalCmd) => {
+  const journal = J(S(), N(0, ok(0)), journalCmd);
+  const trace = [...first(),
+    { ...T.fi(2, 'first'), cmd: { c: 'run', op: 'r1' } }];
+  return hist(DEADLINE1, [att({ journalIn: journal, journalOut: journal,
+    trace, end: { ...suspended(trace), detail: 'mismatch' } })]);
+};
+const GENUINE_MISMATCH = mismatchAt(C('run', 'r9'));
+const FALSE_MISMATCH = mismatchAt(C('run', 'r1'));
+
+// C6, must fail H1: a journal turn named after a deadline sleep's
+// completion, its sample applied, then a crash.
+const DEADLINE_TURN = hist(DEADLINE1, [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'),
+    C('sleep', 'deadline', { ms: 1 }), N(3, ok()), S(), N(5, ok(0))),
+  trace: [...first(), T.fi(2, 'first'), T.di(3, 2), T.consume(4),
+    ...jturn(4, 5, 6, 0)] }, 'crashed')]);
+
+// N4: a freeze between a release and the `{ by: "release" }` cancel it
+// owes (c1's id was recorded first); the attempt retries.
+const N4F_PROGRAM = prog([{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'run', op: 'r1', behaviour: 'retryable' },
+  { s: 'sleep', op: 's1', ms: 0 }, { s: 'race', ops: ['c1', 's1'] },
+  { s: 'await', op: 'r1' }, ret]);
+const N4F_HEAD = [...first(), T.fi(2, 'first'), T.fi(3, 'first'),
+  T.fi(4, 'first'), T.wrapper('r1', 3), T.enter('r1', 3)];
+const R1_RETRY = [T.done('r1', 3, 'retryable'),
+  T.settle('r1', 3, 'retryable'), T.freeze()];
+const FREEZE_BEFORE_CANCEL = hist(N4F_PROGRAM, [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), C('run', 'r1'),
+    sleepOf('s1', 0), idOf(2), N(4, ok()), S(), N(7, ok(0))),
+  trace: [...N4F_HEAD, T.consume(5), T.consume(6), ...jturn(6, 7, 8, 0),
+    T.deliver('s1', ok(), 6), T.interrupt('f0', 'race', 6),
+    T.release('c1', 'race', 6), ...R1_RETRY, T.propose('r1', 3, 'retryable')],
+  effects: [eff('r1', 'retryable')] }, 'retry')], null, [callChild(2)]);
+
+// Ruling 13: an id consumed during the freeze owes nothing in that attempt
+// (it is not recorded); the replay consumes it outside the freeze, when it
+// owes the cancel of the call released before it.
+const FROZEN_ID_J = J(S(), N(0, ok(0)), callOf('c1'), C('run', 'r1'),
+  sleepOf('s1', 0), N(4, ok()), S(), N(6, ok(0)), idOf(2));
+const FROZEN_ID_HEAD = [...N4F_HEAD, T.consume(5), ...jturn(5, 6, 7, 0),
+  T.deliver('s1', ok(), 5), T.interrupt('f0', 'race', 5),
+  T.release('c1', 'race', 5)];
+const FROZEN_ID_REPLAY = hist(N4F_PROGRAM, [
+  one({ journalOut: FROZEN_ID_J, trace: [...FROZEN_ID_HEAD, ...R1_RETRY,
+    T.consume(8), T.propose('r1', 3, 'retryable')],
+  effects: [eff('r1', 'retryable')] }, 'retry'),
+  one({ n: 1, journalIn: FROZEN_ID_J,
+    journalOut: [...FROZEN_ID_J, ...J(...Array(9).fill(null),
+      CC(2, 'executor'), N(3, ok('v')), S(), N(11, ok(1)),
+      O('success')).slice(9)],
+    trace: [...FROZEN_ID_HEAD, T.consume(8), T.ii(9, 8),
+      T.done('r1', 3, 'ok'), T.settle('r1', 3, 'ok'), T.propose('r1', 3, 'ok'),
+      T.consume(10), ...jturn(10, 11, 12, 1), T.deliver('r1', ok('v'), 10),
+      T.exit('success'), LOCAL()],
+    effects: [eff('r1', 'ok', { attempt: 1 })] }),
+], 'success', [callChild(2, { cancelled: true })]);
+
+// N6, must fail H5: f1 interrupted with `exit` in the first turn, and s1
+// later delivered to the root, whose body had therefore not ended.
+const EARLY_EXIT = hist(prog([{ s: 'fork', fiber: 'f1' },
+  { s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' }, ret],
+[{ s: 'sleep', op: 's2', ms: 1 }, { s: 'await', op: 's2' }]), [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), sleepOf('s2'), N(2, ok()),
+    S(), N(5, ok(1)), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first', 'f1'),
+    T.interrupt('f1', 'exit', 'first'),
+    T.release('s2', 'interrupt', 'first', 'f1'), T.consume(4),
+    ...jturn(4, 5, 6, 1), T.deliver('s1', ok(), 4), T.exit('success'),
+    LOCAL()] })], 'success');
+
+// N7, must fail H3 (interim): daemon `f1: [call c1, uninterruptible {await
+// c1}]` blocked at closing, and the executor cancels c1 when its id comes.
+const LIVE_OUT = { e: 'output', outcome: { kind: 'defect', detail: 'live' } };
+const INTERIM_CANCEL = hist(prog([{ s: 'fork', fiber: 'f1' }, ret],
+  [{ s: 'call', op: 'c1', result: 'ok' },
+    { s: 'uninterruptible', body: [{ s: 'await', op: 'c1' }] }], true), [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), idOf(2), CC(2, 'executor'),
+    LIVE_OUT),
+  trace: [...first(), T.fi(2, 'first', 'f1'), T.exit('success'), LOCAL(),
+    T.interrupt('f1', 'closing', 'local'), T.consume(3), T.ii(4, 3)] })],
+'defect', [callChild(2, { cancelled: true })]);
+// Ruling 14: a "live" Output after K1 interrupted the root. A daemon blocked
+// in a region at closing makes it a Defect; S21 and S23 still want
+// "cancelled", a known disagreement awaiting the owner's ruling.
+const LIVE_AFTER_K1 = hist(prog([{ s: 'fork', fiber: 'f1' },
+  { s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' }, ret],
+[{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'uninterruptible', body: [{ s: 'await', op: 'c1' }] }], true), [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), callOf('c1'), X(), S(),
+    N(5, ok(0)), LIVE_OUT),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first', 'f1'), T.consume(4),
+    ...jturn(4, 5, 6, 0), T.interrupt('f0', 'cancel', 4),
+    T.release('s1', 'interrupt', 4), T.exit('cancelled'), LOCAL(),
+    T.interrupt('f1', 'closing', 'local')] })], 'defect', [callChild(3)]);
+
+// W7, must fail H1: a journal turn caused by an invocation id; a journal
+// turn begun after `rootExit`; one begun after the first violation.
+const ID_TURN = hist(prog([{ s: 'call', op: 'c1', result: 'ok' },
+  { s: 'await', op: 'c1' }, ret]), [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), idOf(2), S(), N(4, ok(0))),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 0)] },
+'crashed')], null, [callChild(2)]);
+const turnAfterLatch = (latch) => hist(DAEMON_SLEEP, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), N(2, ok()), S(),
+    N(4, ok(0))),
+  trace: [...first(), T.fi(2, 'first', 'f1'), latch, T.consume(3),
+    ...jturn(3, 4, 5, 0)] }, 'crashed')]);
+const TURN_AFTER_EXIT = turnAfterLatch(T.exit('success'));
+const TURN_AFTER_VIOLATION = turnAfterLatch(T.violation('other'));
+
+// 3f0cf20: a violation latches closing while non-daemon f1 holds a sleep;
+// closing's local turn interrupts f0 and f1 (cause closing). The negative
+// leaves f1 alone (H5).
+const violationClosing = (tail) => hist(prog([{ s: 'fork', fiber: 'f1' },
+  { s: 'sleep', op: 's0', ms: 1 }, { s: 'await', op: 's0' }, ret],
+[{ s: 'sleep', op: 's1', ms: 1 }, { s: 'await', op: 's1' }]), [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s0'), sleepOf('s1'), O('defect')),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first', 'f1'),
+    T.violation('other'), LOCAL(), T.interrupt('f0', 'closing', 'local'),
+    T.release('s0', 'interrupt', 'local'), ...tail] })], 'defect');
+const VIOLATION_CLOSING = violationClosing([
+  T.interrupt('f1', 'closing', 'local'),
+  T.release('s1', 'interrupt', 'local', 'f1')]);
+const VIOLATION_SKIPS_F1 = violationClosing([]);
+
+// 3f0cf20, sleep links: CHAIN passes. Must fail: the link's turn delivers
+// s1 (H6); the link issued before that turn's sample (H1); the second
+// link's ms 2, so the links add up to 4 (H2); the sleep not split (H2); no
+// next link (H2); two next links (H2).
+const LINK_J = [S(), N(0, ok(0)), sleepOf('s1', 2), N(2, ok()), S(),
+  N(4, ok(2))];
+const LINK_HEAD = [...first(), T.fi(2, 'first'), T.consume(3),
+  ...jturn(3, 4, 5, 2)];
+const linkHist = (entries, tail) => hist(CHAIN.program, [one({
+  journalOut: J(...LINK_J, ...entries), trace: [...LINK_HEAD, ...tail] },
+'suspended')]);
+const LINK_DELIVERS = linkHist([sleepOf('s1', 1)],
+  [T.li(6, 2), T.deliver('s1', ok(), 3)]);
+const LINK_ELSEWHERE = edit(CHAIN, (h) => {
+  const t = h.attempts[0].trace;
+  [t[9], t[10]] = [t[10], t[9]];
+});
+const LINK_TOO_LONG = edit(CHAIN, (h) => {
+  h.attempts[0].journalOut[6].cmd.ms = 2;
+});
+const LINK_UNSPLIT = hist(CHAIN.program, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1', 3), N(2, ok()), S(),
+    N(4, ok(3)), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), ...jturn(3, 4, 5, 3),
+    T.deliver('s1', ok(), 3), T.clock(3), T.exit('success'), LOCAL()] })],
+'success');
+const LINK_MISSING = linkHist([], []);
+const LINK_TWICE = linkHist([sleepOf('s1', 1), sleepOf('s1', 1)],
+  [T.li(6, 2), T.li(7, 2)]);
+
+// ------------------------------------------------ ruling 13's controls
+
+// A required field left out, on each event type that carries one.
+const withoutField = (pick, key) => edit(K4_TIMEOUT_FIRST, (h) => {
+  delete h.attempts[1].trace.find(pick)[key];
+});
+const NO_ISSUE_CAUSE = withoutField((e) => e.t === 'issue'
+  && e.cmdIdx === 3, 'cause');
+const NO_DELIVER_TURN = withoutField((e) => e.t === 'deliver', 'turn');
+const NO_INTERRUPT_TURN = withoutField((e) => e.t === 'interrupt'
+  && e.cause === 'race', 'turn');
+const NO_RELEASE_TURN = withoutField((e) => e.t === 'release'
+  && e.op === 'c1', 'turn');
+// A sample applied whose command the first journal turn issued, in the
+// second journal turn, which crashes before its own sample.
+const SAMPLE_OF_OTHER_TURN = hist(TWO_RUNS.program, [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('run', 'r2'),
+    N(2, ok('a')), N(3, ok('b')), S(), N(6, ok(1)), S(), N(8, ok(2))),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+    T.turn('journal', 4), T.si(6, 4), T.consume(5), T.consume(7),
+    T.sample(6, 1), T.deliver('r1', ok('a'), 4), T.turn('journal', 5),
+    T.si(8, 5), T.consume(9), T.sample(6, 2)],
+  effects: [eff('r1', 'ok'), eff('r2', 'ok')] }, 'crashed')]);
+// Two closing local turns.
+const TWO_LOCAL_TURNS = edit(CLOSING, (h) => {
+  h.attempts[0].trace.push(LOCAL());
+  h.attempts[0].end.at += 1;
+});
+// An operation released before its first issue (H7); the release also
+// breaks H4's holder and exit rules (ruling 18).
+const USED_BEFORE_ISSUE = hist(DAEMON_SLEEP, [one({
+  journalOut: J(S(), N(0, ok(0)), sleepOf('s1'), O('success')),
+  trace: [...first(), T.release('s1', 'exit', 'first', 'f1'),
+    T.fi(2, 'first', 'f1'), T.exit('success'), LOCAL(),
+    T.interrupt('f1', 'closing', 'local'),
+    T.release('s1', 'interrupt', 'local', 'f1')] })], 'success');
+// A delivery to the right holder with the wrong value, or the wrong op; the
+// attempt crashes right after.
+const wrongDelivery = (d) => hist(TWO_RUNS.program, [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), C('run', 'r2'),
+    N(2, ok('a')), N(3, ok('b')), S(), N(6, ok(1))),
+  trace: [...first(), T.fi(2, 'first'), T.fi(3, 'first'), T.consume(4),
+    T.turn('journal', 4), T.si(6, 4), T.consume(5), T.consume(7),
+    T.sample(6, 1), d],
+  effects: [eff('r1', 'ok'), eff('r2', 'ok')] }, 'crashed')]);
+const DELIVER_WRONG_VALUE = wrongDelivery(T.deliver('r1', ok('b'), 4));
+const DELIVER_WRONG_OP = wrongDelivery(T.deliver('r2', ok('a'), 4));
+// Output with the root still holding a run it never awaited or released.
+const OUTPUT_STILL_HELD = hist(EXIT_RUN.program, [one({
+  journalOut: J(S(), N(0, ok(0)), C('run', 'r1'), O('success')),
+  trace: [...first(), T.fi(2, 'first'), T.exit('success'), LOCAL()] })],
+'success');
+// The pre-de-20 CLOSING: closing interrupts a non-daemon after `rootExit`.
+const CLOSING_NON_DAEMON = edit(CLOSING, (h) => {
+  h.program.fibers[1].daemon = false;
+});
+
+// ------------------------------- review mxm8hhtg-o1o67i (F1 to F8)
+
+// F1 (overruled, R20): CALL409 with a violation in place of its delivery.
+// The latch in the turn's work excuses the delivery; closing's local turn
+// interrupts f0, which releases c1 (completed, so no cancel is owed).
+const CALL409_LATCHED = hist(CALL409.program, [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), N(2, { invocationId: 'k1' }),
+    N(2, { terminal: '409' }), S(), N(5, ok(1)), O('defect')),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3), T.consume(4),
+    ...jturn(4, 5, 6, 1), T.violation('other'), LOCAL(),
+    T.interrupt('f0', 'closing', 'local'),
+    T.release('c1', 'interrupt', 'local')] })], 'defect', [callChild(2)]);
+
+// F2, must fail S15: the id of c1 owes its cancel as the next event but
+// `done`s; a warning comes first, and the cancel after it (EXIT_CALL), or
+// none before a crash. Then a release's cancel issued after its turn's work
+// has closed (C2's history with the cancel after closing's turn event).
+const EXIT_CALL_WARN = insertAt(EXIT_CALL, 8, [T.warn(2, [], 0)], 0);
+const EXIT_CALL_WARN_CRASH = hist(EXIT_CALL.program, [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), N(2, { invocationId: 'k1' })),
+  trace: [...first(), T.fi(2, 'first'), T.release('c1', 'exit', 'first'),
+    T.exit('success'), T.consume(3), T.warn(2, [], 0)] }, 'crashed')],
+null, [callChild(2)]);
+const CANCEL_AFTER_WINDOW = hist(C2_PROGRAM, [one({
+  journalOut: J(...C2_E, sleepOf('s1', 0), N(11, ok()), S(), N(13, ok(1)),
+    CC(3, 'executor'), O('cancelled')),
+  trace: [...C2_HEAD, T.fi(11, 8), T.consume(12), ...jturn(12, 13, 14, 1),
+    T.deliver('s1', ok(), 12), T.release('c2', 'exit', 12),
+    T.exit('cancelled'), LOCAL(), T.ri(15, 12)] })], 'cancelled',
+[callChild(2), callChild(3, { cancelled: true })]);
+
+// F3 (R21): EXIT_BEFORE_K1 with an overflow at K1's sample latching
+// closing. f1 already has its exit interrupt, so closing does not
+// interrupt it again, though it still holds c1 in its region.
+const exitK1Overflow = (tail) => hist(N2_PROGRAM, [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), X(), S(), N(4, ok(0))),
+  trace: [...first(), T.fi(2, 'first', 'f1'),
+    T.interrupt('f1', 'exit', 'first'), T.consume(3), ...jturn(3, 4, 5, 0),
+    T.violation('overflow'), LOCAL(), ...tail] }, 'suspended')], null,
+[callChild(2)]);
+const EXIT_K1_OVERFLOW = exitK1Overflow([]);
+const EXIT_K1_OVERFLOW_CLOSES_F1 = exitK1Overflow(
+  [T.interrupt('f1', 'closing', 'local')]);
+
+// F4, must fail H6: CALL409 with the consumed entry and the delivered value
+// changed together, while the journal keeps its 409.
+const FORGED_ENTRY = edit(CALL409, (h) => {
+  const t = h.attempts[0].trace;
+  t[6] = { ...T.consume(4),
+    entry: { e: 'notif', idx: 4, of: 2, value: { terminal: 'x' } } };
+  t[11] = T.deliver('c1', { terminal: 'x' }, 4);
+});
+
+// F5, must fail H4: an exit release right before a crashed cut, and the
+// operation's first issue right after it. Within the cut nothing holds r1.
+// (A run, not a sleep: S8.P8 would read the unjournaled issue as a
+// released sleep continued, which its predicate, reading the journal,
+// does not see.)
+const POST_CUT_ISSUE = hist(EXIT_RUN.program, [att({
+  journalOut: J(S(), N(0, ok(0))),
+  trace: [...first(), T.release('r1', 'exit', 'first'),
+    { ...T.fi(2, 'first'), cmd: { c: 'run', op: 'r1' } }],
+  end: { kind: 'crashed', at: 4 } })]);
+
+// R1 (mxmbg5gi), must pass H: CALL409 cut (ended) right after the id's
+// consume. The 409's consume, its turn and its delivery all come after the
+// cut, and the 409 never reached journalOut. H judges nothing after the
+// cut; S7 and S12 read past it, so this is an H acceptance case only.
+// The events after the cut carry the commands and entries they read, as
+// the model records them, though none reached journalOut.
+const POST_CUT_DELIVERY = edit(CALL409, (h) => {
+  const a = h.attempts[0];
+  const j = a.journalOut;
+  a.trace[6] = { ...a.trace[6], entry: j[4] };
+  a.trace[8] = { ...a.trace[8], cmd: j[5].cmd };
+  a.trace[9] = { ...a.trace[9], entry: j[6] };
+  a.journalOut = a.journalOut.slice(0, 4);
+  a.end = { kind: 'ended', at: 5 };
+  h.outcome = null;
+});
+
+// F6, must fail S13: a freeze in K1's work, then the root's interrupt.
+const FROZEN_K1_T = [...A_HEAD.slice(0, 11), T.freeze(),
+  T.interrupt('f0', 'cancel', 1)];
+const FREEZE_THEN_CANCEL = afterEnded(P30363('ok'), A_E.slice(0, 7),
+  FROZEN_K1_T, { end: endAt('retry', FROZEN_K1_T), ...A_CHILD });
+
+// F7, must fail H6 (M1): PENDING_SAMPLE_END with s1 released before its
+// result is consumed: the result gets no turn.
+const RELEASED_THEN_TURN = insertAt(PENDING_SAMPLE_END, 5,
+  [T.release('s1', 'exit', 'first')], 0);
+
+// F8, must fail H1: CLOSING suspended right after `rootExit`, with no
+// closing turn; a suspended end is not a stop.
+const CLOSING_SUSPENDED = hist(CLOSING_PROGRAM(true), [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1')),
+  trace: [...first(), T.fi(2, 'first', 'f1'), T.exit('success')] },
+'suspended')], null, [callChild(2)]);
+
+// ------------------------------- review mxmc49hd-1ndqi1 (F1 to F9)
+
+// F1, must fail H: CALL409 with the 409's consume carrying a forged cancel
+// entry, a root cancel interrupt in place of the delivery, and a crash.
+// journalOut keeps the 409 at index 4, so the turn is the 409's and there
+// is no K1: H1 rejects the consume, and H5 the interrupt.
+const FORGED_CANCEL = hist(CALL409.program, [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), N(2, { invocationId: 'k1' }),
+    N(2, { terminal: '409' }), S(), N(5, ok(1))),
+  trace: [...first(), T.fi(2, 'first'), T.consume(3),
+    { ...T.consume(4), entry: { e: 'cancel', idx: 4 } },
+    ...jturn(4, 5, 6, 1), T.interrupt('f0', 'cancel', 4)] }, 'crashed')],
+null, [callChild(2)]);
+// F1's single-rule control: only the id's consumed value differs from the
+// journal, which nothing else reads.
+const FORGED_ID_VALUE = edit(CALL409, (h) => {
+  h.attempts[0].trace[5] = { ...T.consume(3),
+    entry: { e: 'notif', idx: 3, of: 2, value: { invocationId: 'zz' } } };
+});
+
+// F2, must fail H3: S13_30363 with send 4's first id (entry 9) left
+// unconsumed, a second id (10) consumed, and the attach naming it. Only the
+// journal's first id notification owes anything.
+const DUP_E = [...A_E.slice(0, 10), N(4, { invocationId: 'k4b' })];
+const DUP_ID_ATTACH = variantA([...DUP_E, attachOf('c1', 'inv:1')],
+  [T.consume(10), T.ii(11, 10, 'f0')]);
+// H accepts the second id alone (it owes nothing), and the first id
+// consumed after it, owing the attach (S12 rejects both orders).
+const DUP_ID_ONLY = variantA(DUP_E, [T.consume(10)]);
+const DUP_ID_THEN_FIRST = variantA([...DUP_E, attachOf('c1', 'inv:1')],
+  [T.consume(10), T.consume(9), T.ii(11, 9, 'f0')]);
+
+// F3, must pass H: GENUINE_MISMATCH with the deadline sleep issued after
+// the cut. The mismatch is judged on the last issue within the cut.
+const MISMATCH_TAIL = edit(GENUINE_MISMATCH, (h) => {
+  h.attempts[0].trace.push({ ...T.di(3, 2),
+    cmd: { c: 'sleep', op: 'deadline', ms: 1 } });
+});
+
+// F4, must pass S14(d) and H: CUT_AFTER_OWN_SAMPLE with the consume that
+// moves CUT_PAST_OWN_SAMPLE past R's work, after the cut. The attempt
+// still stopped in R's work (ruling 16).
+const CUT_AFTER_OWN_SAMPLE_TAIL = edit(CUT_AFTER_OWN_SAMPLE, (h) => {
+  h.attempts[1].trace.push({ ...T.consume(13),
+    entry: { e: 'notif', idx: 13, of: 4, value: { invocationId: 'k4' } } });
+});
+
+// F5: SLEEPS with s1 named `constructor`, a name an object inherits.
+const renameOp = (h, from, to) => JSON.parse(JSON.stringify(h)
+  .replaceAll(`"${from}"`, `"${to}"`));
+const SLEEPS_CONSTRUCTOR = renameOp(SLEEPS, 's1', 'constructor');
+
+// F7 (ruling 11): DAEMON_COMP_AT_CLOSING with no result consumed. f1's
+// compensation is unfinished when closing interrupts f1, which releases
+// it; a compensation owes no executor cancel.
+const DAEMON_COMP_UNFINISHED = daemonCompHist(true,
+  [N(7, ok()), S(), N(15, ok(1))],
+  [T.consume(14), T.turn('journal', 14), T.si(15, 14), T.consume(16),
+    T.sample(15, 1), T.deliver('s3', ok(), 14)]);
+
+// ------------------------------- review mxmdzhik-nccv3m (F1 to F4)
+
+// F1: EXIT_CALL with a second id of c1 in the journal, and only that one
+// consumed. The journal's first id (3) records the call; it is never
+// consumed, so nothing is owed and the attempt may suspend with no cancel.
+// A cancel issued on the second id is one nothing owes (H3, S15).
+const SECOND_ID_E = [S(), N(0, ok(0)), callOf('c1'),
+  N(2, { invocationId: 'k1' }), N(2, { invocationId: 'k1b' })];
+const SECOND_ID_T = [...first(), T.fi(2, 'first'),
+  T.release('c1', 'exit', 'first'), T.exit('success'), T.consume(4)];
+const SECOND_ID_ONLY = hist(EXIT_CALL.program, [one({
+  journalOut: J(...SECOND_ID_E), trace: [...SECOND_ID_T, LOCAL()] },
+'suspended')], null, [callChild(2)]);
+const SECOND_ID_CANCEL = hist(EXIT_CALL.program, [one({
+  journalOut: J(...SECOND_ID_E, CC(2, 'executor')),
+  trace: [...SECOND_ID_T, T.ii(5, 4), LOCAL()] }, 'suspended')], null,
+[callChild(2, { cancelled: true })]);
+
+// H0 (R30): histories that do not decode against HISTORY.md's format.
+// F2: EXIT_CALL's exit release, and an interrupt in CALL409's delivery
+// turn, with causes the format does not list.
+const RELEASE_CAUSE_UNKNOWN = edit(EXIT_CALL, (h) => {
+  h.attempts[0].trace[5].cause = 'unlisted';
+});
+const INTERRUPT_CAUSE_UNKNOWN = insertAt(CALL409, 12,
+  [T.interrupt('f0', 'unlisted', 4)], 0);
+// F3: SLEEPS with s1 named `__proto__`, which an object's own-property
+// table cannot hold as a plain assignment.
+const SLEEPS_PROTO = renameOp(SLEEPS, 's1', '__proto__');
+// F4: CALL409_LATCHED, whose program declares only f0, with closing also
+// interrupting f1.
+const CLOSING_UNDECLARED = insertAt(CALL409_LATCHED, 15,
+  [T.interrupt('f1', 'closing', 'local')], 0);
+// Controls for the other fields H0 reads: an issue cause kind, an event
+// type and an end kind the format does not list.
+const ISSUE_CAUSE_UNKNOWN = edit(EXIT_CALL, (h) => {
+  h.attempts[0].trace[8].cause = { by: 'unlisted', entryIdx: 3 };
+});
+const EVENT_TYPE_UNKNOWN = insertAt(CALL409, 12, [{ t: 'unlisted' }], 0);
+const END_KIND_UNKNOWN = edit(CALL409, (h) => {
+  h.attempts[0].end.kind = 'unlisted';
+});
+
+// ----------------------------------- ruling 2: the first draft's wording
+
+// Must-pass histories of Appendix A's tables that a first draft rejected,
+// each with that draft's wording rebuilt in a few lines from the row's
+// note (the draft itself is not in the brief). A draft takes the history
+// and one attempt, and returns true when it rejects the attempt.
+const evs = (a) => a.trace.slice(0, a.end.at + 1)
+  .map((e, pos) => ({ ...e, pos }));
+const entryIn = (a, idx) => a.journalOut.find((e) => e.idx === idx);
+const issuedIn = (a) => evs(a).filter((e) => e.t === 'issue')
+  .map((e) => ({ ...e, cmd: e.cmd ?? entryIn(a, e.cmdIdx)?.cmd }));
+const isIdEntry = (n) => n?.e === 'notif' && 'invocationId' in (n.value ?? {});
+const stmtsOf = (h) => h.program.fibers.flatMap((f) => f.body);
+const opOfEntry = (a, idx) => entryIn(a, entryIn(a, idx)?.of)?.cmd?.op;
+// The events after `pos` up to the next event of a type in `ends`.
+const upTo = (a, pos, ends) => {
+  const rest = evs(a).filter((e) => e.pos > pos);
+  const n = rest.findIndex((e) => ends.includes(e.t));
+  return n < 0 ? rest : rest.slice(0, n);
+};
+// The operations `fiber` started before `pos` and still holds.
+const heldAt = (a, fiber, pos) => issuedIn(a).filter((e) => e.pos < pos
+  && e.fiber === fiber && e.cause?.by === 'fiber').map((e) => e.cmd?.op)
+  .filter((op) => !evs(a).some((x) => x.pos < pos && x.op === op
+    && (x.t === 'deliver' || x.t === 'release')));
+const WORK_ENDS = ['consume', 'turn'];
+
+// finding 1: a deadline sleep is an operation, held until it is released.
+const deadlineHeld = (h, a) => a.end.kind === 'output' && issuedIn(a)
+  .some((e) => e.cmd?.op === 'deadline')
+  && !evs(a).some((x) => x.t === 'release' && x.op === 'deadline');
+// 3f0cf20: a run statement that declares a deadline always has its sleep.
+const deadlineAlways = (h, a) => stmtsOf(h).some((st) => st.deadline)
+  && !issuedIn(a).some((e) => e.cmd?.op === 'deadline');
+// N4: a run with a deadline is always followed by its sleep.
+const deadlineAfterRun = (h, a) => issuedIn(a).some((e, k, all) =>
+  stmtsOf(h).some((st) => st.op === e.cmd?.op && st.deadline)
+  && all[k + 1]?.cmd?.op !== 'deadline');
+// finding 2, N1: an interrupted fiber (or one that lost a race) releases
+// everything it holds in the same turn's work, regions or not.
+const keepsPast = (causes) => (h, a) => evs(a).some((x) =>
+  x.t === 'interrupt' && causes.includes(x.cause)
+  && heldAt(a, x.fiber, x.pos).some((op) => !upTo(a, x.pos, WORK_ENDS)
+    .some((y) => y.t === 'release' && y.op === op)));
+// findings 12, N2, second look: K1 always interrupts the root.
+const cancelAlways = (h, a) => evs(a).some((e) => e.t === 'turn'
+  && entryIn(a, e.entryIdx)?.e === 'cancel')
+  && !evs(a).some((e) => e.t === 'interrupt' && e.cause === 'cancel');
+// finding 16: every sample a turn issues is applied.
+const sampleAlways = (h, a) => issuedIn(a).some((e) => e.cause?.by
+  === 'sample' && !evs(a).some((x) => x.t === 'sample'
+  && x.cmdIdx === e.cmdIdx));
+// findings 3, 17, second look, F1: a journal turn for a result whose
+// sample is applied always delivers it.
+const turnDelivers = (h, a) => evs(a).filter((t) => t.t === 'turn'
+  && t.cause === 'journal').some((t) => {
+  const n = entryIn(a, t.entryIdx);
+  const seg = upTo(a, t.pos, ['turn']);
+  return n?.e === 'notif' && !isIdEntry(n) && seg.some((e) => e.t === 'sample')
+    && !seg.some((e) => e.t === 'deliver');
+});
+// N5: a compensation's result consumed before a suspended end has a turn.
+const isAttachResult = (a, idx) => !isIdEntry(entryIn(a, idx))
+  && entryIn(a, entryIn(a, idx)?.of)?.cmd?.c === 'attach';
+const resultTurnless = (h, a) => a.end.kind === 'suspended'
+  && evs(a).some((c) => c.t === 'consume' && isAttachResult(a, c.entryIdx)
+    && !evs(a).some((t) => t.t === 'turn' && t.entryIdx === c.entryIdx));
+// finding 4: a compensation's result is delivered, or released before the
+// root's exit.
+const lostAtExit = (h, a) => {
+  const exit = evs(a).find((e) => e.t === 'rootExit')?.pos ?? Infinity;
+  return evs(a).some((c) => c.t === 'consume'
+    && isAttachResult(a, c.entryIdx) && !evs(a).some((x) =>
+      (x.t === 'deliver' && x.turn === c.entryIdx) || (x.t === 'release'
+        && x.op === opOfEntry(a, c.entryIdx) && x.pos < exit)));
+};
+// 3f0cf20: a refused start's defect is delivered.
+const refusalUndelivered = (h, a) => evs(a).some((v) =>
+  v.kind === 'refusedAtClosing'
+  && !evs(a).some((d) => d.t === 'deliver' && d.pos > v.pos));
+// C4: a race's winner is delivered in the turn that settles it.
+const winnerElsewhere = (h, a) => evs(a).some((r) => r.t === 'release'
+  && r.cause === 'race' && !evs(a).some((d) => d.t === 'deliver'
+    && d.turn === r.turn && stmtsOf(h).some((st) => st.s === 'race'
+      && st.ops.includes(d.op) && st.ops.includes(r.op))));
+// D2: one race interrupt per fiber per turn.
+const twoRaceInterrupts = (h, a) => evs(a).some((x) => x.t === 'interrupt'
+  && x.cause === 'race' && evs(a).some((y) => y.pos > x.pos
+    && y.t === 'interrupt' && y.cause === 'race' && y.fiber === x.fiber
+    && y.turn === x.turn));
+// N4: a release of a call whose id was consumed first is always followed
+// by its cancel, a freeze or not.
+const idBefore = (a, r) => evs(a).some((c) => c.t === 'consume'
+  && c.pos < r.pos && isIdEntry(entryIn(a, c.entryIdx))
+  && opOfEntry(a, c.entryIdx) === r.op);
+const releaseUncancelled = (h, a) => evs(a).some((r) => r.t === 'release'
+  && idBefore(a, r) && !issuedIn(a).some((x) => x.pos > r.pos
+    && x.cmd?.c === 'cancelCall'));
+// 3f0cf20: closing interrupts only daemons.
+const closingNonDaemon = (h, a) => evs(a).some((x) => x.t === 'interrupt'
+  && x.cause === 'closing'
+  && !h.program.fibers.find((f) => f.id === x.fiber)?.daemon);
+// finding 10: interrupts lie only in a first or journal turn's work.
+const localInterrupt = (h, a) => evs(a).some((x) => x.t === 'interrupt'
+  && evs(a).filter((t) => t.t === 'turn' && t.pos < x.pos).at(-1)?.cause
+    === 'local');
+// N3, C2: an interrupted fiber releases everything with cause interrupt.
+const exitAfterInterrupt = (h, a) => evs(a).some((r) => r.t === 'release'
+  && r.cause === 'exit' && evs(a).some((x) => x.t === 'interrupt'
+    && x.cause !== 'race' && x.fiber === r.fiber && x.pos < r.pos));
+
+// [the draft's wording, its check, the must-pass histories it rejects]
+const DRAFTS_H = [
+  ['a deadline sleep is held until released', deadlineHeld,
+    ['RUN_DEADLINE_OUTPUT']],
+  ['a deadline run always has its sleep', deadlineAlways,
+    ['DEADLINE_REFUSED']],
+  ['a deadline run is always followed by its sleep', deadlineAfterRun,
+    ['GENUINE_MISMATCH']],
+  ['an interrupted fiber releases all it holds in the turn',
+    keepsPast(['exit', 'cancel', 'closing']), ['REGION_AT_RETURN']],
+  ['a race loss releases all the fiber holds', keepsPast(['race']),
+    ['RACE_KEEPS_CALL']],
+  ['K1 always interrupts the root', cancelAlways, ['CANCEL_THEN_CRASH',
+    'CANCEL_THEN_FREEZE', 'K1_APPLIED_CRASH', 'EXIT_BEFORE_K1']],
+  ['every sample a turn issues is applied', sampleAlways,
+    ['PENDING_SAMPLE_END', 'R_WHILE_SAMPLE_PENDING']]];
+const DRAFTS_S = [
+  ['a result turn whose sample is applied delivers', turnDelivers,
+    ['FREEZE_IN_R_WORK', 'CUT_AFTER_OWN_SAMPLE', 'CHAIN',
+      'CALL409_LATCHED']],
+  ['a compensation result consumed before suspending has a turn',
+    resultTurnless, ['R_WHILE_SAMPLE_PENDING']],
+  ['a compensation result is delivered or released before the exit',
+    lostAtExit, ['DAEMON_COMP_AT_CLOSING']],
+  ['a refused start delivers its defect', refusalUndelivered,
+    ['REFUSED_AT_CLOSING', 'REFUSED_IN_LATCHING_TURN']],
+  ['a race winner is delivered in the settling turn', winnerElsewhere,
+    ['EARLIER_WINNER']],
+  ['one race interrupt per fiber per turn', twoRaceInterrupts,
+    ['TWO_RACES']],
+  ['a release after a recorded id is always cancelled', releaseUncancelled,
+    ['FREEZE_BEFORE_CANCEL']],
+  ['closing interrupts only daemons', closingNonDaemon,
+    ['VIOLATION_CLOSING']],
+  ['interrupts lie only in first or journal turns', localInterrupt,
+    ['DAEMON_AT_CLOSING']],
+  ['an interrupted fiber releases only with cause interrupt',
+    exitAfterInterrupt, ['CLOSING_RELEASES', 'REGION_FINALIZER']]];
+const DRAFTS = [...DRAFTS_H, ...DRAFTS_S];
+
+// ------------------------------------------------------ registration
+
+// Must pass every predicate.
+const H_VALID = { S13_30363, S13_30363_TERMINAL, S13_FINALIZER_SEND,
+  S13_EXECUTOR_CANCEL, S13_ID_IN_PENDING, K4_TIMEOUT_FIRST, K4_ID_FIRST,
+  K4_OUTCOME_FIRST, K4_NO_ID, CUT_KILLED, CUT_CRASHED, CUT_ENDED,
+  CUT_AFTER_OWN_SAMPLE, DAEMON_COMP_AT_CLOSING, FREEZE_BEFORE_R_SAMPLE,
+  FREEZE_IN_R_WORK, R_WHILE_SAMPLE_PENDING, RUN_DEADLINE_OUTPUT,
+  DEADLINE_REFUSED, TWO_DEADLINES, REGION_AT_RETURN, DAEMON_AT_CLOSING,
+  CANCEL_THEN_CRASH, CANCEL_THEN_FREEZE, K1_APPLIED_CRASH, PENDING_SAMPLE_END,
+  REFUSED_AT_CLOSING, REFUSED_IN_LATCHING_TURN, RACE_KEEPS_CALL,
+  EXIT_BEFORE_K1, CLOSING_RELEASES, REGION_FINALIZER, EARLIER_WINNER,
+  TWO_RACES, FREEZE_BEFORE_CANCEL, FROZEN_ID_REPLAY, VIOLATION_CLOSING,
+  CALL409_LATCHED, EXIT_K1_OVERFLOW, SLEEPS_CONSTRUCTOR,
+  DAEMON_COMP_UNFINISHED };
+Object.assign(VALID, H_VALID);
+
+const ALL_IDS = predicates.map((p) => p.id);
+// Must pass the predicates named (rulings 14 and 19).
+const NAMED_PASS = [['GENUINE_MISMATCH', GENUINE_MISMATCH, ['H']],
+  ['POST_CUT_DELIVERY', POST_CUT_DELIVERY, ['H']],
+  ['LIVE_AFTER_K1', LIVE_AFTER_K1,
+    ALL_IDS.filter((id) => !['S21', 'S23'].includes(id))],
+  ['DUP_ID_ONLY', DUP_ID_ONLY, ['H']],
+  ['DUP_ID_THEN_FIRST', DUP_ID_THEN_FIRST, ['H']],
+  ['MISMATCH_TAIL', MISMATCH_TAIL, ['H']],
+  // S4 rejects the race consuming entry 4 past entry 3, a member.
+  ['SECOND_ID_ONLY', SECOND_ID_ONLY, ALL_IDS.filter((id) => id !== 'S4')],
+  // S22 forbids any event after a kill, so it is left out.
+  ['CUT_AFTER_OWN_SAMPLE_TAIL', CUT_AFTER_OWN_SAMPLE_TAIL,
+    ALL_IDS.filter((id) => id !== 'S22')]];
+// Known disagreements, each awaiting the owner's ruling on fibers blocked
+// at closing: the predicate rejects a must-pass history with this message.
+const KNOWN = [['LIVE_AFTER_K1', LIVE_AFTER_K1, 'S21',
+  'output outcome breaks precedence'],
+['LIVE_AFTER_K1', LIVE_AFTER_K1, 'S23',
+  'exit after a cancellation reported the wrong outcome']];
+
+// The messages the must-fail cases expect, by invariant and statement.
+const H0 = {
+  name: 'H0: program operation name outside the format',
+  fiber: 'H0: event names a fiber the program does not declare',
+  event: 'H0: event type outside the format',
+  issue: 'H0: issue cause outside the format',
+  interrupt: 'H0: interrupt cause outside the format',
+  release: 'H0: release cause outside the format',
+  end: 'H0: end kind outside the format',
+};
+const H1 = {
+  place: 'H1: event outside the work of the turn it names',
+  handler: "H1: handler event outside every turn's work",
+  cause: 'H1: journal turn caused by an entry that is no cause',
+  latch: 'H1: turn taken after closing latched',
+  local: "H1: local turn other than closing's one",
+  noLocal: "H1: output without closing's local turn",
+  unclosed: 'H1: closing latched without its local turn',
+  mismatch: 'H1: end marked mismatch matches the journal',
+  foreign: 'H1: a violation of kind foreign',
+  owner: 'H1: sample applied for a turn that did not issue it',
+  deadline: 'H1: deadline sleep is not the next issue after its run',
+  link: "H1: next link outside the turn of the previous link's completion",
+  field: 'H1: event has no turn field',
+  consume: 'H1: consumed entry differs from the journal',
+};
+const H2 = {
+  field: 'H2: issue has no cause',
+  by: 'H2: cause does not fit the command',
+  stmt: 'H2: command matches no statement of its fiber',
+  link: 'H2: link does not continue its sleep',
+  linkTwice: 'H2: two next links for one completion',
+  linkMissing: 'H2: next link not issued',
+  deadlineMissing: 'H2: run issued without its deadline sleep',
+};
+const H3 = {
+  missing: 'H3: owed command not issued',
+  unowed: 'H3: command issued that nothing owes',
+  sendResult: 'H3: result notification of a send',
+  output: 'H3: output with a released call not cancelled',
+};
+const H4 = {
+  holder: 'H4: release of an operation the fiber does not hold',
+  race: "H4: race release without the race's winner",
+  interrupt: 'H4: interrupt release the fiber could not make',
+  exit: 'H4: event of a fiber after its exit release',
+  sameTurn: 'H4: interrupted fiber kept an operation past the turn',
+  output: 'H4: output with an operation still held',
+};
+const H5 = {
+  cancel: "H5: cancel interrupt not of the root in K1's work",
+  cancelAfterExit: 'H5: cancel interrupt after an exit interrupt',
+  rootAfterExit: 'H5: root event after an exit interrupt',
+  closing: 'H5: closing interrupt closing may not make',
+  closingMissing: 'H5: fiber holding an operation not interrupted at closing',
+  racePair: 'H5: race interrupts and releases do not pair',
+  timeout: 'H5: timeout interrupt',
+};
+const H6 = {
+  latched: 'H6: delivery or start after closing latched',
+  entry: "H6: delivery does not match its turn's entry",
+  link: 'H6: delivery of a sleep link before the last',
+  holder: 'H6: delivery to a fiber that does not hold the operation',
+  missing: 'H6: journal turn did not deliver its entry',
+  refused: 'H6: refused start outside closing',
+  dropped: 'H6: journal turn for a result its holder had released',
+};
+const H7 = 'H7: operation used before its first issue';
+const S13_MSG = {
+  later: LATER_MSG,
+  notInterrupted: 'first cancel turn did not interrupt the root',
+  afterExit: "cancellation interrupt after the root's body ended",
+  stopped: 'cancellation interrupt after a stop in the first cancel turn',
+};
+const S15_MSG = "interrupted fiber's call not cancelled";
+
+// The must-fail tables follow, in groups (R2 of mxmbg5gi), and MUST_FAIL
+// joins them in this order.
+
+// #61 (S13 parts 2 and 3).
+const FAIL_61_S13 = [
+  ['LATER_DELIVERS', LATER_DELIVERS, 'S13', LATER_MSG, ['part2', 'part3']],
+  ['LATER_INTERRUPTS', LATER_INTERRUPTS, 'S13', LATER_MSG,
+    ['part2', 'part3']],
+  ['LATER_ISSUES', LATER_ISSUES, 'S13', LATER_MSG, ['part2', 'part3']],
+  ['ID_THEN_DELIVERS', ID_THEN_DELIVERS, 'S13', LATER_MSG, ['part2']],
+  ['ID_THEN_DELIVERS', ID_THEN_DELIVERS, 'H', H1.place,
+    ['H1.place', 'H6.deliver']],
+  ['ID_THEN_INTERRUPTS', ID_THEN_INTERRUPTS, 'S13', LATER_MSG, ['part2']],
+  ['ID_THEN_INTERRUPTS', ID_THEN_INTERRUPTS, 'H', H1.place,
+    ['H1.place', 'H5.timeout']],
+  ['ID_THEN_HANDLER', ID_THEN_HANDLER, 'S13', LATER_MSG, ['part2']],
+  ['CLOCK_IN_K2', CLOCK_IN_K2, 'S13', LATER_MSG, ['part3']],
+  ['EXIT_IN_K2', EXIT_IN_K2, 'S13', LATER_MSG, ['part3']],
+  ['CLOCK_BEFORE_SAMPLE', CLOCK_BEFORE_SAMPLE, 'H', H1.handler,
+    ['H1.place']],
+];
+
+// #61 (H3, H2, H4). A wrong command where one is owed breaks H3 both ways
+// (TWO_WAYS): nothing owes it, and the owed one is missing. SINGLE_RULE
+// shows each direction rejecting it alone.
+const TWO_WAYS = ['H3.extra', 'H3.id'];
+const FAIL_61_H = [
+  ['ID_THEN_OTHER_ATTACH', ID_THEN_OTHER_ATTACH, 'H', H3.unowed, TWO_WAYS],
+  ['ID_THEN_WRONG_KEY', ID_THEN_WRONG_KEY, 'H', H3.unowed, TWO_WAYS],
+  ['ATTACH_BY_OTHER', ATTACH_BY_OTHER, 'H', H3.unowed, TWO_WAYS],
+  ['D10_NO_ATTACH', D10_NO_ATTACH, 'H', H3.missing, ['H3.id']],
+  ['SECOND_ID', SECOND_ID, 'H', H3.unowed, ['H3.extra']],
+  ['ID_THEN_OTHER_CANCEL', ID_THEN_OTHER_CANCEL, 'H', H3.unowed, TWO_WAYS],
+  ['STALE_CANCEL', STALE_CANCEL, 'H', H3.sendResult, ['H3.sendResult']],
+  ['STALE_CANCEL_UNCONSUMED', STALE_CANCEL_UNCONSUMED, 'H', H3.sendResult,
+    ['H3.sendResult']],
+  ['STALE_CANCEL_CALL', STALE_CANCEL_CALL, 'H', H3.unowed, ['H3.extra']],
+  ['SLEEP_CANCEL', SLEEP_CANCEL, 'H', H3.unowed, ['H3.extra']],
+  ['ID_NAMES_CANCEL', ID_NAMES_CANCEL, 'H', H3.unowed, TWO_WAYS],
+  ['CANCEL_BY_FIBER', CANCEL_BY_FIBER, 'H', H3.unowed, TWO_WAYS],
+  // H2 says twice that no fiber issues a cancel (its cause, and no
+  // statement issues one), and H3 that nothing owes it (SINGLE_RULE).
+  ['CANCEL_CAUSE_FIBER', CANCEL_CAUSE_FIBER, 'H', H2.by,
+    ['H2.by', 'H2.stmt', 'H3.extra']],
+  ['STALE_ATTACH', STALE_ATTACH, 'H', H3.unowed, ['H3.extra']],
+  ['COMP_CANCEL', COMP_CANCEL, 'H', H3.unowed, ['H3.extra']],
+  ['RELEASE_BY_OTHER', RELEASE_BY_OTHER, 'H', H4.holder, ['H4.holder']],
+  ['REGION_RELEASE_30363', REGION_RELEASE_30363, 'H', H4.interrupt,
+    ['H4.interrupt']],
+];
+
+// #62 (S14(d), H1, H4, H6).
+const FAIL_62 = [
+  ['OUTCOME_FIRST_LOST', OUTCOME_FIRST_LOST, 'S14d', LOST_MSG, ['lost']],
+  ['RELEASED_AFTER_HEAD', RELEASED_AFTER_HEAD, 'S14d', LOST_MSG, ['lost']],
+  ['OWN_FIBER_OTHER_OP', OWN_FIBER_OTHER_OP, 'S14d', LOST_MSG, ['lost']],
+  ['RELEASED_NO_TURN', RELEASED_NO_TURN, 'S14d', LOST_MSG, ['lost']],
+  ['CONSUME_BEFORE_RELEASE', CONSUME_BEFORE_RELEASE, 'H', H1.place,
+    ['H1.place']],
+  ['CONSUME_BEFORE_RELEASE_LATER', CONSUME_BEFORE_RELEASE_LATER, 'S14d',
+    LOST_MSG, ['lost']],
+  ['WRONG_DELIVERY_FIBER', WRONG_DELIVERY_FIBER, 'H', H6.holder,
+    ['H6.deliver']],
+  ['WRONG_DELIVERY_FIBER', WRONG_DELIVERY_FIBER, 'S14d', LOST_MSG, ['lost']],
+  ['OTHER_FIBER_RELEASES', OTHER_FIBER_RELEASES, 'S14d', LOST_MSG, ['lost']],
+  ['OTHER_FIBER_RELEASES_C1', OTHER_FIBER_RELEASES_C1, 'S14d', LOST_MSG,
+    ['lost']],
+  // f1's race release names c1, so f1 also keeps s4 into closing (H5).
+  ['OTHER_FIBER_RELEASES_C1', OTHER_FIBER_RELEASES_C1, 'H', H4.holder,
+    ['H4.holder', 'H4.race', 'H5.closing']],
+];
+
+// #62, continued: the cuts, the region and the daemon's compensation.
+const FAIL_62_CUTS = [
+  ['CUT_PAST_OWN_SAMPLE', CUT_PAST_OWN_SAMPLE, 'S14d', LOST_MSG, ['lost']],
+  ['INTERRUPTED_STILL_AWAITING', INTERRUPTED_STILL_AWAITING, 'S14d',
+    LOST_MSG, ['lost']],
+  ['CANCEL_INTERRUPTS_CHILD', CANCEL_INTERRUPTS_CHILD, 'H', H5.cancel,
+    ['H5.cancel']],
+  ['DAEMON_COMP_NOT_DAEMON', DAEMON_COMP_NOT_DAEMON, 'S14d', LOST_MSG,
+    ['lost']],
+  ['DAEMON_COMP_TURN_ABOVE', DAEMON_COMP_TURN_ABOVE, 'S14d', LOST_MSG,
+    ['lost']],
+  ['R_SUSPENDED_NO_TURN', R_SUSPENDED_NO_TURN, 'S14d', LOST_MSG, ['lost']],
+  ['R_APPLIED_SUSPENDS', R_APPLIED_SUSPENDS, 'S14d', LOST_MSG, ['lost']],
+  ['R_APPLIED_SUSPENDS', R_APPLIED_SUSPENDS, 'H', H6.missing, ['H6.owed']],
+];
+
+// Appendix A's histories.
+const FAIL_APPENDIX_A = [
+  ['RUN_WITHOUT_DEADLINE', RUN_WITHOUT_DEADLINE, 'H', H2.deadlineMissing,
+    ['H2.deadline']],
+  ['TWO_DEADLINES_SWAPPED', TWO_DEADLINES_SWAPPED, 'H', H1.deadline,
+    ['H1.deadline', 'H2.deadline']],
+  ['RACE_NO_CANCEL', RACE_NO_CANCEL, 'H', H3.output, ['H3.output']],
+  ['RACE_NO_CANCEL', RACE_NO_CANCEL, 'S15', S15_MSG, ['output']],
+  ['REGION_RELEASE', REGION_RELEASE, 'H', H4.interrupt, ['H4.interrupt']],
+  ['TIMEOUT_IN_409', TIMEOUT_IN_409, 'H', H5.timeout, ['H5.timeout']],
+  ['APPLIED_NO_DELIVERY', APPLIED_NO_DELIVERY, 'H', H6.missing,
+    ['H6.owed']],
+  ['REFUSED_THEN_DELIVERED', REFUSED_THEN_DELIVERED, 'H', H6.latched,
+    ['H6.latch', 'H6.deliver']],
+  ['REFUSED_EARLY', REFUSED_EARLY, 'H', H6.refused, ['H6.refused']],
+  ['LATCH_THEN_DELIVER', LATCH_THEN_DELIVER, 'H', H6.latched, ['H6.latch']],
+  ['LATCH_THEN_START', LATCH_THEN_START, 'H', H6.latched, ['H6.latch']],
+  ['RACE_RELEASES_CALL', RACE_RELEASES_CALL, 'H', H4.interrupt,
+    ['H4.interrupt']],
+  // The root's interrupt is also a root event after f1's exit interrupt.
+  ['CANCEL_AFTER_EXIT', CANCEL_AFTER_EXIT, 'H', H5.cancelAfterExit,
+    ['H5.cancel', 'H5.exit']],
+  ['CANCEL_AFTER_EXIT', CANCEL_AFTER_EXIT, 'S13', S13_MSG.afterExit,
+    ['part1']],
+];
+
+// Appendix A's histories, continued: closing, races, turns and links.
+const FAIL_APPENDIX_A_2 = [
+  ['NO_CLOSING_INTERRUPT', NO_CLOSING_INTERRUPT, 'H', H5.closingMissing,
+    ['H5.closing']],
+  ['OUTPUT_BEFORE_RELEASES', OUTPUT_BEFORE_RELEASES, 'H', H4.sameTurn,
+    ['H4.sameTurn']],
+  ['NO_LOCAL_TURN', NO_LOCAL_TURN, 'H', H1.noLocal, ['H1.local']],
+  ['EXIT_BEFORE_FINALIZER', EXIT_BEFORE_FINALIZER, 'H', H4.exit,
+    ['H4.exit']],
+  ['RACES_GROUPED', RACES_GROUPED, 'H', H5.racePair, ['H5.race']],
+  ['FOREIGN', FOREIGN, 'H', H1.foreign, ['H1.foreign']],
+  ['FALSE_MISMATCH', FALSE_MISMATCH, 'H', H1.mismatch, ['H1.mismatch']],
+  ['DEADLINE_TURN', DEADLINE_TURN, 'H', H1.cause, ['H1.cause']],
+  ['EARLY_EXIT', EARLY_EXIT, 'H', H5.rootAfterExit, ['H5.exit']],
+  ['INTERIM_CANCEL', INTERIM_CANCEL, 'H', H3.unowed, ['H3.extra']],
+  ['ID_TURN', ID_TURN, 'H', H1.cause, ['H1.cause']],
+  ['TURN_AFTER_EXIT', TURN_AFTER_EXIT, 'H', H1.latch, ['H1.latch']],
+  ['TURN_AFTER_VIOLATION', TURN_AFTER_VIOLATION, 'H', H1.latch,
+    ['H1.latch']],
+  ['VIOLATION_SKIPS_F1', VIOLATION_SKIPS_F1, 'H', H5.closingMissing,
+    ['H5.closing']],
+  ['LINK_DELIVERS', LINK_DELIVERS, 'H', H6.link, ['H6.link']],
+  ['LINK_ELSEWHERE', LINK_ELSEWHERE, 'H', H1.link, ['H1.link']],
+  ['LINK_TOO_LONG', LINK_TOO_LONG, 'H', H2.link, ['H2.link']],
+  ['LINK_UNSPLIT', LINK_UNSPLIT, 'H', H2.stmt, ['H2.stmt']],
+  ['LINK_MISSING', LINK_MISSING, 'H', H2.linkMissing, ['H2.link']],
+  ['LINK_TWICE', LINK_TWICE, 'H', H2.linkTwice, ['H2.link']],
+];
+
+// Ruling 13's controls.
+const FAIL_CONTROLS = [
+  ['NO_ISSUE_CAUSE', NO_ISSUE_CAUSE, 'H', H2.field, ['fields', 'H2.by']],
+  ['NO_DELIVER_TURN', NO_DELIVER_TURN, 'H', H1.field,
+    ['fields', 'H1.place']],
+  ['NO_INTERRUPT_TURN', NO_INTERRUPT_TURN, 'H', H1.field,
+    ['fields', 'H1.place']],
+  ['NO_RELEASE_TURN', NO_RELEASE_TURN, 'H', H1.field,
+    ['fields', 'H1.place']],
+  ['SAMPLE_OF_OTHER_TURN', SAMPLE_OF_OTHER_TURN, 'H', H1.owner,
+    ['H1.sampleOwner']],
+  ['TWO_LOCAL_TURNS', TWO_LOCAL_TURNS, 'H', H1.local, ['H1.local']],
+  ['USED_BEFORE_ISSUE', USED_BEFORE_ISSUE, 'H', H7,
+    ['H7', 'H4.holder', 'H4.exit']],
+  ['DELIVER_WRONG_VALUE', DELIVER_WRONG_VALUE, 'H', H6.entry,
+    ['H6.deliver']],
+  ['DELIVER_WRONG_OP', DELIVER_WRONG_OP, 'H', H6.entry, ['H6.deliver']],
+  // The root still holds r1 at closing's turn, uninterrupted (H5).
+  ['OUTPUT_STILL_HELD', OUTPUT_STILL_HELD, 'H', H4.output,
+    ['H4.output', 'H5.closing']],
+  ['CLOSING_NON_DAEMON', CLOSING_NON_DAEMON, 'H', H5.closing,
+    ['H5.closing']],
+];
+
+// Existing fixtures whose verdict moved (listed in the handoff), and the
+// review mxm8hhtg-o1o67i's histories.
+const FAIL_MOVED_AND_REVIEW = [
+  // A race release with no race interrupt before it breaks H5's pairing.
+  ['B-S15 released by race', editExitRelease(releasedByRace), 'H', H4.race,
+    ['H4.race', 'H5.race']],
+  ['CUT_AFTER_SAMPLE + clock + consume', EXTRA.find(([id, h]) =>
+    id === 'S13' && h.attempts[0].trace.at(-1).t === 'consume')[1], 'S13',
+  S13_MSG.notInterrupted, ['part1']],
+  // review mxm8hhtg-o1o67i
+  ['EXIT_CALL_WARN', EXIT_CALL_WARN, 'S15', S15_MSG, ['owed', 'extra']],
+  ['EXIT_CALL_WARN_CRASH', EXIT_CALL_WARN_CRASH, 'S15', S15_MSG, ['owed']],
+  ['CANCEL_AFTER_WINDOW', CANCEL_AFTER_WINDOW, 'S15', S15_MSG,
+    ['owed', 'extra']],
+  ['EXIT_K1_OVERFLOW_CLOSES_F1', EXIT_K1_OVERFLOW_CLOSES_F1, 'H',
+    H5.closing, ['H5.closing']],
+  // The forged entry breaks H1's agreement with the journal and H6's: see
+  // SINGLE_RULE below for each alone.
+  ['FORGED_ENTRY', FORGED_ENTRY, 'H', H1.consume,
+    ['H1.consume', 'H6.deliver']],
+  ['POST_CUT_ISSUE', POST_CUT_ISSUE, 'H', H4.holder, ['H4.holder']],
+  ['FREEZE_THEN_CANCEL', FREEZE_THEN_CANCEL, 'S13', S13_MSG.stopped,
+    ['part1']],
+  ['RELEASED_THEN_TURN', RELEASED_THEN_TURN, 'H', H6.dropped,
+    ['H6.dropped']],
+  ['CLOSING_SUSPENDED', CLOSING_SUSPENDED, 'H', H1.unclosed, ['H1.local']],
+];
+
+// Review mxmc49hd-1ndqi1. FORGED_CANCEL breaks H1's agreement with the
+// journal and, with K1 taken from the journal, H5's cancel rule: see
+// SINGLE_RULE for each alone.
+const FAIL_REVIEW_3 = [
+  ['FORGED_CANCEL', FORGED_CANCEL, 'H', H1.consume,
+    ['H1.consume', 'H5.cancel']],
+  ['FORGED_ID_VALUE', FORGED_ID_VALUE, 'H', H1.consume, ['H1.consume']],
+  ['DUP_ID_ATTACH', DUP_ID_ATTACH, 'H', H3.unowed, ['H3.extra']],
+];
+
+// Review mxmdzhik-nccv3m. F1: a cancel on an id that is not the journal's
+// first. F2 to F4, and the controls after them: H0 (R30). An undeclared
+// fiber interrupted at closing also breaks H5's closing rule in the
+// predicate (SINGLE_RULE), which the monitor need not repeat on input
+// that does not decode.
+const FAIL_REVIEW_4 = [
+  ['SECOND_ID_CANCEL', SECOND_ID_CANCEL, 'H', H3.unowed, ['H3.extra']],
+  ['SECOND_ID_CANCEL', SECOND_ID_CANCEL, 'S15',
+    'executor cancelled a call of a fiber it did not interrupt', ['extra']],
+  ['RELEASE_CAUSE_UNKNOWN', RELEASE_CAUSE_UNKNOWN, 'H', H0.release,
+    ['H0']],
+  ['INTERRUPT_CAUSE_UNKNOWN', INTERRUPT_CAUSE_UNKNOWN, 'H', H0.interrupt,
+    ['H0']],
+  ['SLEEPS_PROTO', SLEEPS_PROTO, 'H', H0.name, ['H0']],
+  ['CLOSING_UNDECLARED', CLOSING_UNDECLARED, 'H', H0.fiber,
+    ['H0', 'H5.closing']],
+  // An unlisted cause also fits no command (H2.by), and the cancel it
+  // labels then meets no obligation (H3): SINGLE_RULE.
+  ['ISSUE_CAUSE_UNKNOWN', ISSUE_CAUSE_UNKNOWN, 'H', H0.issue,
+    ['H0', 'H2.by', 'H3']],
+  ['EVENT_TYPE_UNKNOWN', EVENT_TYPE_UNKNOWN, 'H', H0.event, ['H0']],
+  ['END_KIND_UNKNOWN', END_KIND_UNKNOWN, 'H', H0.end, ['H0']],
+];
+
+/** The must-fail histories that fail H0: only H judges them (R30). */
+export const SHAPE_CASES = FAIL_REVIEW_4.filter(([, , id, msg]) =>
+  id === 'H' && msg.startsWith('H0')).map(([name]) => name);
+
+// Must fail: [name, history, check, message, rules whose removal lets the
+// check accept it], every group above in order. The rules are H's
+// (hrule.mjs) or a statement's parts.
+const MUST_FAIL = [...FAIL_61_S13, ...FAIL_61_H, ...FAIL_62, ...FAIL_62_CUTS,
+  ...FAIL_APPENDIX_A, ...FAIL_APPENDIX_A_2, ...FAIL_CONTROLS,
+  ...FAIL_MOVED_AND_REVIEW, ...FAIL_REVIEW_3, ...FAIL_REVIEW_4];
+
+// Where a must-fail case breaks more than one rule, removing all but one
+// leaves that one rejecting it, with its own message: [name, history,
+// rules removed, message].
+const twoWays = ([name, h]) => [[name, h, ['H3.extra'], H3.missing],
+  [name, h, ['H3.id'], H3.unowed]];
+const SINGLE_RULE = [
+  ['FORGED_CANCEL', FORGED_CANCEL, ['H1.consume'], H5.cancel],
+  ['FORGED_CANCEL', FORGED_CANCEL, ['H5.cancel'], H1.consume],
+  ['FORGED_ENTRY', FORGED_ENTRY, ['H1.consume'], H6.entry],
+  ['FORGED_ENTRY', FORGED_ENTRY, ['H6.deliver'], H1.consume],
+  ['CLOSING_UNDECLARED', CLOSING_UNDECLARED, ['H0'], H5.closing],
+  ['ISSUE_CAUSE_UNKNOWN', ISSUE_CAUSE_UNKNOWN, ['H0'], H2.by],
+  ['ISSUE_CAUSE_UNKNOWN', ISSUE_CAUSE_UNKNOWN, ['H0', 'H2.by'], H3.unowed],
+  ['CANCEL_CAUSE_FIBER', CANCEL_CAUSE_FIBER, ['H2.stmt', 'H3.extra'], H2.by],
+  ['CANCEL_CAUSE_FIBER', CANCEL_CAUSE_FIBER, ['H2.by', 'H3.extra'], H2.stmt],
+  ['CANCEL_CAUSE_FIBER', CANCEL_CAUSE_FIBER, ['H2.by', 'H2.stmt'],
+    H3.unowed],
+  ...FAIL_61_H.filter((row) => row[4] === TWO_WAYS).flatMap(twoWays),
+];
+MUST_FAIL.forEach(([name, h, id, msg]) => {
+  EXTRA.push([id, h]);
+  MESSAGES.push([name, h, id, msg]);
+});
+// The fixture runner's pair for H (ruling 21).
+CASES.H = [K4_TIMEOUT_FIRST, D10_NO_ATTACH];
+
 // --------------------------------------------------- pair predicates
 
 const PAIR_CASES = {
@@ -1182,122 +3032,206 @@ const LATE_CANCEL = edit(RUN, (h) => {
 // Fills the contents HISTORY.md puts on `issue` (cmd) and `consume` (entry)
 // from the journals, as the model records them. A command lost to a crash is
 // looked up in a later attempt's journal at the same index.
+// A fixture that sets its own command (a mismatch) or its own consumed
+// entry (FORGED_ENTRY) keeps it.
+const fillIssue = (e, entry) => {
+  if (e.cmd === undefined && entry?.e === 'cmd') e.cmd = entry.cmd;
+};
+const fillConsume = (e, entry) => {
+  if (e.entry === undefined && entry) e.entry = entry;
+};
+const fillContents = (find) => (e) => {
+  if (e.t === 'issue') fillIssue(e, find(e.cmdIdx));
+  if (e.t === 'consume') fillConsume(e, find(e.entryIdx));
+};
 const withContents = (h) => edit(h, (c) => c.attempts.forEach((a, k) => {
   const find = (idx) => [a, ...c.attempts.slice(k + 1)]
     .map((x) => x.journalOut.find((e) => e.idx === idx)).find(Boolean);
-  a.trace.forEach((e) => {
-    const entry = (e.t === 'issue' || e.t === 'consume') ? find(e.t === 'issue' ? e.cmdIdx : e.entryIdx) : null;
-    if (e.t === 'issue' && entry?.e === 'cmd') e.cmd = entry.cmd;
-    if (e.t === 'consume' && entry) e.entry = entry;
-  });
+  a.trace.forEach(fillContents(find));
 }));
+
+// An extra case's name, ending with its must-fail name if it has one.
+const extraName = ([id, bad], k) => {
+  const row = MUST_FAIL.find((m) => m[1] === bad && m[2] === id);
+  return [`extra${k}:${id}${row ? `:${row[0]}` : ''}`, bad];
+};
 
 /** Every hand-built history in this file, by name, for monitors.test.mjs. */
 export const HISTORIES_RAW = [
   ...Object.entries(VALID),
-  ...Object.entries(CASES).flatMap(([id, [good, bad]]) => [[`${id}:good`, good], [`${id}:bad`, bad]]),
-  ...EXTRA.map(([id, bad], k) => [`extra${k}:${id}`, bad]),
+  ...Object.entries(CASES).flatMap(([id, [good, bad]]) =>
+    [[`${id}:good`, good], [`${id}:bad`, bad]]),
+  ...EXTRA.map(extraName),
   ...ACCEPT_ONLY.map(([id, good], k) => [`accept${k}:${id}`, good]),
   ...Object.entries(PAIR_CASES).flatMap(([id, pairs]) =>
     pairs.flat().map((h, k) => [`pair:${id}:${k}`, h])),
   ['LATE_CANCEL', LATE_CANCEL],
+  ...NAMED_PASS.map(([name, h]) => [`named:${name}`, h]),
 ];
-export const HISTORIES = HISTORIES_RAW.map(([name, h]) => [name, withContents(h)]);
+export const HISTORIES = HISTORIES_RAW.map(([name, h]) =>
+  [name, withContents(h)]);
+/** Each history whose rejection must give a named message, as
+ * [name, history with contents, predicate id, message, rules]. */
+export const MESSAGE_CASES = MESSAGES.map(([name, h, id, msg]) =>
+  [name, withContents(h), id, msg,
+    MUST_FAIL.find((m) => m[0] === name && m[2] === id)?.[4] ?? null]);
 
 // --------------------------------------------------------- runner
 
-const main = () => {
-
-  let failures = 0;
+// The run's report. Lines are held to the end: all are printed when every
+// check passes, and only the failures otherwise, each on one line, so a
+// long run with many failures still shows every one of them.
+const reporter = () => {
+  const lines = [];
   const report = (ok, label, extra = '') => {
-    if (!ok) failures += 1;
-    console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${extra}`);
+    const text = `${ok ? 'ok  ' : 'FAIL'} ${label}${extra}`;
+    lines.push({ ok, text: text.split('\n')[0].slice(0, 200) });
   };
-  const byId = new Map(predicates.map((p) => [p.id, p]));
-  const pairById = new Map(pairPredicates.map((p) => [p.id, p]));
-
-  const runCheck = (pred, h) => {
-    try { return { result: pred.check(h) }; } catch (error) { return { error }; }
+  const failures = () => lines.filter((l) => !l.ok).length;
+  const print = () => {
+    const n = failures();
+    lines.filter((l) => !n || !l.ok).forEach((l) => console.log(l.text));
+    console.log(n ? `\n${n} failure(s)` : '\nall passed');
+    process.exit(n ? 1 : 0);
   };
+  return { report, failures, print };
+};
 
-  // Every valid history, as written and with issue and consume contents.
-  Object.entries(VALID).flatMap(([name, h]) => [[name, h], [`${name}+contents`, withContents(h)]])
-    .forEach(([name, h]) => predicates.forEach((p) => {
-    const { result, error } = runCheck(p, h);
-    if (error || result) {
-      report(false, `${p.id} accepts valid ${name}`,
-        `: ${error ? error.stack : JSON.stringify(result)}`);
-    }
+const predById = new Map(predicates.map((p) => [p.id, p]));
+const checkOf = (id) => predById.get(id).check;
+const runCheck = (check, h) => {
+  try { return { result: check(h) }; } catch (error) { return { error }; }
+};
+// The detail shown with a verdict: the error, else `show` of the result.
+const shown = (r, show) => (r.error ? `: ${r.error.stack ?? r.error}`
+  : show(r.result));
+const asJson = (x) => (x ? `: ${JSON.stringify(x)}` : '');
+const asMsg = (x) => (x ? `: ${x.msg}` : ': accepted');
+
+const expectAccept = (R, check, h, label) => {
+  const r = runCheck(check, h);
+  R.report(!r.error && r.result === null, label, shown(r, asJson));
+};
+const expectReject = (R, check, h, label) => {
+  const r = runCheck(check, h);
+  R.report(!r.error && r.result !== null, label, shown(r, asMsg));
+};
+const expectMessage = (R, check, h, msg, label) => {
+  const r = runCheck(check, h);
+  R.report(!r.error && r.result?.msg === msg, `${label} "${msg}"`,
+    shown(r, (x) => `: got ${x?.msg}`));
+};
+
+// Every valid history, as written and with issue and consume contents,
+// through every predicate.
+const validRuns = () => Object.entries(VALID).flatMap(([name, h]) =>
+  [[name, h], [`${name}+contents`, withContents(h)]])
+  .flatMap(([name, h]) => predicates.map((p) => [name, h, p]));
+const validStep = (R) => {
+  const before = R.failures();
+  validRuns().forEach(([name, h, p]) => {
+    const r = runCheck(p.check, h);
+    if (!r.error && !r.result) return;
+    R.report(false, `${p.id} accepts valid ${name}`, shown(r, asJson));
+  });
+  R.report(R.failures() === before, `all ${predicates.length} predicates`
+    + ` accept all ${Object.keys(VALID).length} valid histories`);
+};
+
+// One accepted and one rejected history per predicate, then the extras
+// and the named messages.
+const casePair = (R) => (p) => {
+  const pair = CASES[p.id];
+  if (!pair) { R.report(false, `${p.id} has no test case`); return; }
+  expectAccept(R, p.check, pair[0], `${p.id} accepts`);
+  expectReject(R, p.check, pair[1], `${p.id} rejects`);
+};
+const caseStep = (R) => {
+  predicates.forEach(casePair(R));
+  ACCEPT_ONLY.forEach(([id, good]) =>
+    expectAccept(R, checkOf(id), good, `${id} accepts extra case`));
+  EXTRA.forEach(([id, bad]) =>
+    expectReject(R, checkOf(id), bad, `${id} rejects extra case`));
+  MESSAGES.forEach(([name, h, id, msg]) =>
+    expectMessage(R, checkOf(id), h, msg, `${id} rejects ${name} with`));
+};
+
+// Gate integrity (rulings 2 and 13): with the rules a must-fail case
+// relies on removed, the check that rejected it accepts it.
+const removalStep = (R) => MUST_FAIL.forEach(([name, h, id, , rules]) => {
+  const without = predicatesModule.withoutRules?.(id, rules);
+  const label = `${id} without ${rules.join(', ')} accepts ${name}`;
+  if (!without) { R.report(false, label, ': no withoutRules'); return; }
+  expectAccept(R, without, h, label);
+});
+const singleRuleStep = (R) => SINGLE_RULE.forEach(([name, h, off, msg]) =>
+  expectMessage(R, predicatesModule.withoutRules('H', off), h, msg,
+    `H without ${off.join(', ')} still rejects ${name} with`));
+
+// Must-pass histories that only some predicates must accept, and the
+// known disagreements recorded with them (rulings 14 and 19).
+const namedStep = (R) => {
+  NAMED_PASS.forEach(([name, h, ids]) => ids.forEach((id) =>
+    expectAccept(R, checkOf(id), h, `${id} accepts ${name}`)));
+  KNOWN.forEach(([name, h, id, msg]) => expectMessage(R, checkOf(id), h,
+    msg, `known disagreement: ${id} rejects ${name} with`));
+};
+
+// Ruling 2: each draft's wording rejects the must-pass histories it names.
+const draftStep = (R) => {
+  const subjects = { ...VALID, GENUINE_MISMATCH };
+  DRAFTS.forEach(([wording, rejects, names]) => names.forEach((name) => {
+    const h = subjects[name];
+    R.report(!!h && h.attempts.some((a) => rejects(h, a)),
+      `the draft "${wording}" rejects ${name}`);
   }));
-  report(failures === 0, `all ${predicates.length} predicates accept all ${Object.keys(VALID).length} valid histories`);
+};
 
-  const expectBoth = (pred, good, bad, label) => {
-    const g = runCheck(pred, good);
-    report(!g.error && g.result === null, `${label} accepts`,
-      g.error ? `: ${g.error.stack}` : g.result ? `: ${JSON.stringify(g.result)}` : '');
-    const b = runCheck(pred, bad);
-    report(!b.error && b.result !== null, `${label} rejects`,
-      b.error ? `: ${b.error.stack}` : b.result ? `: ${b.result.msg}` : ': accepted');
-  };
+const pairCase = (R) => (p) => {
+  const cases = PAIR_CASES[p.id];
+  if (!cases) { R.report(false, `pair ${p.id} has no test case`); return; }
+  const [[a1, b1], [a2, b2]] = cases;
+  const g = p.check(a1, b1);
+  R.report(g === null, `pair ${p.id} accepts`, asJson(g));
+  const b = p.check(a2, b2);
+  R.report(b !== null, `pair ${p.id} rejects`, asMsg(b));
+};
+const pairStep = (R) => {
+  pairPredicates.forEach(pairCase(R));
+  const s1 = pairPredicates.find((p) => p.id === 'S1');
+  R.report(s1.check(RUN, CRASH) === null,
+    'pair predicates skip different programs');
+};
 
-  predicates.forEach((p) => {
-    const pair = CASES[p.id];
-    if (!pair) { report(false, `${p.id} has no test case`); return; }
-    expectBoth(p, pair[0], pair[1], p.id);
-  });
-  ACCEPT_ONLY.forEach(([id, good]) => {
-    const g = runCheck(byId.get(id), good);
-    report(!g.error && g.result === null, `${id} accepts extra case`,
-      g.error ? `: ${g.error.stack}` : g.result ? `: ${JSON.stringify(g.result)}` : '');
-  });
-  EXTRA.forEach(([id, bad]) => {
-    const b = runCheck(byId.get(id), bad);
-    report(!b.error && b.result !== null, `${id} rejects extra case`,
-      b.error ? `: ${b.error.stack}` : b.result ? `: ${b.result.msg}` : ': accepted');
-  });
-  MESSAGES.forEach(([name, h, id, msg]) => {
-    const b = runCheck(byId.get(id), h);
-    report(!b.error && b.result?.msg === msg, `${id} rejects ${name} with`,
-      ` "${msg}"${b.error ? `: ${b.error.stack}` : `: got ${b.result?.msg}`}`);
-  });
-
-  pairPredicates.forEach((p) => {
-    const cases = PAIR_CASES[p.id];
-    if (!cases) { report(false, `pair ${p.id} has no test case`); return; }
-    const [[a1, b1], [a2, b2]] = cases;
-    const g = p.check(a1, b1);
-    report(g === null, `pair ${p.id} accepts`, g ? `: ${JSON.stringify(g)}` : '');
-    const b = p.check(a2, b2);
-    report(b !== null, `pair ${p.id} rejects`, b ? `: ${b.msg}` : ': accepted');
-  });
-  report(pairById.get('S1').check(RUN, CRASH) === null, 'pair predicates skip different programs');
-
-  const tags = (h) => [...boundaries(h)];
-  const expectTags = (name, h, want) => {
-    const got = tags(h);
+const TAGS = [['CRASH', CRASH, ['end:crashed', 'end:output', 'replay']],
+  ['TWO_CANCEL', TWO_CANCEL,
+    ['cancel:unwinding', 'cancel:twice', 'compensation:send']],
+  ['ORDER', ORDER, ['cancel:duringSample']],
+  ['RETAINED', RETAINED, ['run:retained', 'race:loser', 'closing:wait']],
+  ['UNSTARTED', UNSTARTED, ['run:unstartedRetained']],
+  ['SLEEPS', SLEEPS, ['sleep:overlap']], ['CHAIN', CHAIN, ['sleep:chain']],
+  ['FREEZE', FREEZE, ['freeze', 'end:retry']],
+  ['DEADLINE', DEADLINE, ['deadline:fired']],
+  ['ENDED', ENDED, ['end:ended']], ['KILLED', KILLED, ['end:killed']],
+  ['SUSP', SUSP, ['end:suspended']], ['UNINT', UNINT, ['uninterruptible']],
+  ['DROP', DROP, ['race:loser']],
+  ['LATE_CANCEL', LATE_CANCEL, ['cancel:afterRootExit']]];
+const boundaryStep = (R) => {
+  TAGS.forEach(([name, h, want]) => {
+    const got = [...boundaries(h)];
     const missing = want.filter((t) => !got.includes(t));
-    report(missing.length === 0, `boundaries ${name}`, missing.length ? `: missing ${missing}` : '');
-  };
-  expectTags('CRASH', CRASH, ['end:crashed', 'end:output', 'replay']);
-  expectTags('TWO_CANCEL', TWO_CANCEL, ['cancel:unwinding', 'cancel:twice', 'compensation:send']);
-  expectTags('ORDER', ORDER, ['cancel:duringSample']);
-  expectTags('RETAINED', RETAINED, ['run:retained', 'race:loser', 'closing:wait']);
-  expectTags('UNSTARTED', UNSTARTED, ['run:unstartedRetained']);
-  expectTags('SLEEPS', SLEEPS, ['sleep:overlap']);
-  expectTags('CHAIN', CHAIN, ['sleep:chain']);
-  expectTags('FREEZE', FREEZE, ['freeze', 'end:retry']);
-  expectTags('DEADLINE', DEADLINE, ['deadline:fired']);
-  expectTags('ENDED', ENDED, ['end:ended']);
-  expectTags('KILLED', KILLED, ['end:killed']);
-  expectTags('SUSP', SUSP, ['end:suspended']);
-  expectTags('UNINT', UNINT, ['uninterruptible']);
-  expectTags('DROP', DROP, ['race:loser']);
+    R.report(missing.length === 0, `boundaries ${name}`,
+      missing.length ? `: missing ${missing}` : '');
+  });
+  R.report(predicates.every((p) => p.check(LATE_CANCEL) === null),
+    'a cancel after the root exit is absorbed');
+};
 
-  expectTags('LATE_CANCEL', LATE_CANCEL, ['cancel:afterRootExit']);
-  report(predicates.every((p) => p.check(LATE_CANCEL) === null), 'a cancel after the root exit is absorbed');
-
-  console.log(failures ? `\n${failures} failure(s)` : '\nall passed');
-  process.exit(failures ? 1 : 0);
+const main = () => {
+  const R = reporter();
+  [validStep, caseStep, removalStep, singleRuleStep, namedStep, draftStep,
+    pairStep, boundaryStep].forEach((step) => step(R));
+  R.print();
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

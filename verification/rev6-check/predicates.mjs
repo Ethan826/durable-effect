@@ -17,13 +17,21 @@
 //   awaiting or owning it). A journal turn's cause is the entry its
 //   `entryIdx` names.
 // - A turn is complete once it has run past its sample inside the attempt:
-//   another event of the attempt follows the sample in the same turn, or the
-//   next turn has started. A turn the attempt's end cuts short owes nothing.
+//   an event of the attempt other than a closure lifecycle event or a
+//   warning follows the sample in the same turn (a freeze there is a stop,
+//   not progress), or the next turn has started. A turn the attempt's end
+//   cuts short owes nothing.
 // - An effect with `entered: null` was held by the wrapper when the attempt
 //   ended: neither an execution nor a refusal.
-// - A compensation is a send issued after the root's cancellation interrupt
-//   by a fiber that is not a daemon (§6: "finalizers and compensations in the
-//   root's scope").
+// - A compensation is a send issued in K1's work or a later turn's, by any
+//   fiber, daemons included (HISTORY.md, Terms, "Compensation"); K1 is the
+//   first turn whose cause is a cancel entry.
+// - S13, S14(d) and S15 read the recorded causes (`turn`, `cause`); the
+//   check H, which every history must pass, holds those fields to the
+//   journal, the program and the other events, so these statements do not
+//   guard against labels H rejects.
+
+import { hAttempt } from './hrule.mjs';
 
 // ---------------------------------------------------------------- generic
 
@@ -187,6 +195,7 @@ const buildIndex = (history, att) => {
   const rootExit = firstPos('rootExit');
   const firstViolation = firstPos('violation');
   return {
+    program: history.program,
     att, prog, jmap, cmdOf, ev, consumes, issues, segments, delivers,
     deliveredAt, interrupts, rootExit, firstViolation,
     cut: att.end.at,
@@ -285,11 +294,29 @@ const rootCancelPos = (I) => I.interrupts
 const executorCancels = (I) => I.issues
   .filter((i) => i.cmd?.c === 'cancelCall' && i.cmd.by === 'executor');
 
+// K1: the first journal turn whose cause entry is a cancel signal, taken
+// from the cause queue (consumed before the turn began); its work begins
+// where its sample is applied and ends at the next consume or turn
+// (HISTORY.md, Terms).
+const isCancelTurn = (I) => (seg) => seg.cause === 'journal'
+  && I.consumes.some((c) => c.idx === seg.entryIdx && c.pos < seg.start
+    && c.cls.kind === 'cancel');
+
+const workOf = (I, seg) => {
+  const s = seg && inSegment(seg, I.samples)[0];
+  if (!s) return null;
+  const end = I.ev.find((e) => e.pos > s.pos
+    && (e.t === 'consume' || e.t === 'turn'))?.pos ?? I.ev.length;
+  return { start: s.pos, end: Math.min(end, I.cut + 1) };
+};
+
+const k1Start = (I) =>
+  workOf(I, I.segments.find(isCancelTurn(I)))?.start ?? Infinity;
+
 const compensations = (I) => {
-  const after = rootCancelPos(I);
-  const isComp = (i) => i.cmd?.c === 'send' && i.pos > after
-    && !I.prog.daemon.get(I.prog.ops.get(i.cmd.op)?.fiber);
-  return new Set(I.issues.filter(isComp).map((i) => i.cmdIdx));
+  const from = k1Start(I);
+  return new Set(I.issues.filter((i) => i.cmd?.c === 'send' && i.pos >= from)
+    .map((i) => i.cmdIdx));
 };
 
 const effectsOf = (att) => att.effects ?? [];
@@ -317,13 +344,19 @@ const causeEntries = (I) => {
     || named.has(c.idx));
 };
 
+// Events that show nothing about a turn's progress: the closure lifecycle
+// and warnings (ruling 15: a done and a retryable settle after a sample do
+// not show that the turn's work closed).
+const NO_PROGRESS = new Set(['wrapper', 'enter', 'refuse', 'done', 'settle',
+  'propose', 'warn']);
+
 // A turn is complete once it has run past its sample inside the attempt.
 const turnCompleted = (I, seg) => {
   if (seg.end <= I.cut) return true;
   const s = inSegment(seg, I.samples)[0];
-  const next = s && I.ev[s.pos + 1];
+  const next = s && I.ev.find((e) => e.pos > s.pos && !NO_PROGRESS.has(e.t));
   return !!next && next.pos < seg.end && next.pos <= I.cut
-    && !['freeze', 'warn'].includes(next.t);
+    && next.t !== 'freeze';
 };
 
 // --------------------------------------------------- trace comparison
@@ -668,15 +701,32 @@ const turnTakesItsCause = (I, { seg, cause }) => {
   if (!['cancel', 'result'].includes(cause.cls.kind)) {
     return fail('turn caused by an entry that is no cause', { seg, cause });
   }
-  const ds = inSegment(seg, I.delivers);
-  if (!turnCompleted(I, seg)) return ds.length > 1 ? fail('two deliveries', seg) : null;
-  if (cause.cls.kind === 'cancel') {
-    return ds.length ? fail('cancel turn delivered a result', { seg, ds }) : null;
-  }
-  const chained = ds.length === 0 && inSegment(seg, I.issues)
+  return turnActsOnCause(I, seg, cause);
+};
+
+// A completed turn delivers its result, or issues the sleep's next link,
+// or latches closing in its work before any delivery (owner ruling R20:
+// once closing is latched no result is delivered); a cancel's turn
+// delivers nothing.
+// A completed result turn's acts `ds`: its own entry delivered; or none,
+// with the sleep's next link issued or closing latched in its work.
+const actedOnResult = (I, seg, cause, ds) => {
+  if (ds.length > 0) return ds.length === 1 && ds[0].notif?.idx === cause.idx;
+  const chained = inSegment(seg, I.issues)
     .some((i) => i.cmd?.c === 'sleep' && i.cmd.op === cause.cls.op);
-  const delivered = ds.length === 1 && ds[0].notif?.idx === cause.idx;
-  return delivered || chained ? null
+  return chained || (I.closing >= seg.start && I.closing < seg.end);
+};
+
+const turnActsOnCause = (I, seg, cause) => {
+  const ds = inSegment(seg, I.delivers);
+  if (!turnCompleted(I, seg)) {
+    return ds.length > 1 ? fail('two deliveries', seg) : null;
+  }
+  if (cause.cls.kind === 'cancel') {
+    return ds.length ? fail('cancel turn delivered a result', { seg, ds })
+      : null;
+  }
+  return actedOnResult(I, seg, cause, ds) ? null
     : fail('turn did not act on the head of the cause queue',
       { turn: seg.start, cause: cause.idx, delivered: ds });
 };
@@ -968,31 +1018,79 @@ const S12 = perAttempt((I) => checks(
 
 // ----------------------------------------------------------------- S13
 
-const cancelTurns = (I) => matchTurns(I).filter((m) => m.cause?.cls.kind === 'cancel');
+// S13 is checked in four parts (approved design §2.1, revised for
+// 3f0cf20 and ruling 6). They read the turns, K1 from the journal, and the
+// recorded `turn` and `cause` fields.
 
-const QUIET_IN_LATER_CANCEL = new Set(['deliver', 'interrupt', 'clock', 'draw']);
+const stopFree = new Set(['output', 'suspended']);
+const endStops = (I) => !stopFree.has(I.att.end.kind)
+  || I.att.end.detail === 'mismatch';
+// Whether the attempt stops (a freeze, or a stopping end) in [from, until).
+const stoppedIn = (I, from, until) => (I.freeze >= from && I.freeze < until)
+  || (until > I.cut && endStops(I));
 
-const laterCancelInert = (I, m) => {
-  const loud = I.ev.slice(m.seg.start, m.seg.end).find((e) =>
-    QUIET_IN_LATER_CANCEL.has(e.t)
-    || (e.t === 'issue' && I.cmdOf(e.cmdIdx)?.op !== 'sample'));
-  return loud ? fail('a later cancel signal changed what handler code observes',
-    { turn: m.seg.start, event: loud }) : null;
+const cancelSegs = (I) => I.segments.filter(isCancelTurn(I))
+  .filter((seg) => seg.start <= I.cut);
+const LATER_MSG = 'a later cancel signal changed what handler code observes';
+
+// Part 1's verdict on one cancel interrupt.
+const cancelInterruptFailure = (I, x, k, k1, exitFirst) => {
+  if (x.fiber !== I.prog.root) {
+    return 'cancellation interrupted a fiber other than the root';
+  }
+  if (!k1 || x.pos < k1.start || x.pos >= k1.end) {
+    return 'cancellation interrupt outside the first cancel turn';
+  }
+  // A stop in K1's work before the interrupt leaves none owed or allowed.
+  if (I.freeze >= k1.start && I.freeze < x.pos) {
+    return 'cancellation interrupt after a stop in the first cancel turn';
+  }
+  if (exitFirst) return "cancellation interrupt after the root's body ended";
+  return k > 0 ? 'root interrupted by cancellation twice' : null;
 };
 
+// Part 1: K1's turn interrupts the root once, in its work, unless the
+// attempt stops there first; no cancel interrupt anywhere else, and none
+// at all once a child's exit interrupt shows the root's body ended.
 const cancelInterruptsOnce = (I) => {
-  const all = I.interrupts.filter((x) => x.cause === 'cancel');
-  const roots = all.filter((x) => x.fiber === I.prog.root);
-  if (roots.length > 1) return fail('root interrupted by cancellation twice', roots);
-  const [firstTurn, ...later] = cancelTurns(I);
-  const outside = all.find((x) => !firstTurn
-    || x.pos < firstTurn.seg.start || x.pos >= firstTurn.seg.end);
-  if (outside) return fail('cancellation interrupt outside the first cancel turn', outside);
-  const daemon = all.find((x) => I.prog.daemon.get(x.fiber));
-  if (daemon) return fail('cancellation interrupted a daemon fiber', daemon);
-  if (firstTurn && roots.length === 0 && turnCompleted(I, firstTurn.seg)) return fail('first cancel turn did not interrupt the root', firstTurn.seg);
-  return firstFailure(later, (m) => laterCancelInert(I, m));
+  const all = I.interrupts.filter((x) => x.cause === 'cancel'
+    && x.pos <= I.cut);
+  const k1 = workOf(I, cancelSegs(I)[0]);
+  const exitFirst = I.interrupts.some((x) => x.cause === 'exit'
+    && x.pos < (k1?.start ?? Infinity));
+  const bad = firstFailure(all.map((x, k) => [x, k]), ([x, k]) => {
+    const msg = cancelInterruptFailure(I, x, k, k1, exitFirst);
+    return msg ? fail(msg, x) : null;
+  });
+  if (bad) return bad;
+  return k1 && !exitFirst && !all.length && !stoppedIn(I, k1.start, k1.end)
+    ? fail('first cancel turn did not interrupt the root', k1) : null;
 };
+
+// Part 2: the only event naming a later cancel's turn, in its `turn`
+// field or its cause's, is that turn's own sample issue.
+const namesLaterCancel = (I) => {
+  const later = new Set(cancelSegs(I).slice(1).map((s) => s.entryIdx));
+  const naming = (e) => (e.t === 'issue' ? e.cause?.by !== 'sample'
+    && later.has(e.cause?.turn) : later.has(e.turn));
+  const e = I.ev.find((x) => x.pos <= I.cut && naming(x));
+  return e ? fail(LATER_MSG, { event: e }) : null;
+};
+
+// Part 3: a later cancel's work holds only events handler code does not
+// cause.
+const INERT = new Set(['sample', 'wrapper', 'enter', 'refuse', 'done',
+  'settle', 'propose', 'warn', 'freeze']);
+const inert = (seg) => (e) => INERT.has(e.t)
+  || (e.t === 'abort' && e.cause === 'ended')
+  || (e.t === 'violation' && e.kind === 'overflow')
+  || (e.t === 'sdkIssue' && e.signalIdx !== seg.entryIdx);
+
+const laterCancelInert = (I) => firstFailure(cancelSegs(I).slice(1), (seg) => {
+  const w = workOf(I, seg);
+  const loud = w && I.ev.slice(w.start, w.end).find((e) => !inert(seg)(e));
+  return loud ? fail(LATER_MSG, { turn: seg.start, event: loud }) : null;
+});
 
 const callsAfterCancelAreSends = (I) => {
   const consumed = minPos(I.consumes.filter((c) => c.cls.kind === 'cancel').map((c) => c.pos));
@@ -1037,12 +1135,18 @@ const absorbedAfterExit = (I) => firstFailure(I.ev.filter((e) => e.pos > I.rootE
     ? fail('cancellation interrupt after the root exited', e) : null;
 });
 
-const S13 = perAttempt((I) => checks(
-  () => cancelInterruptsOnce(I),
-  () => callsAfterCancelAreSends(I),
-  () => sdkCancelsCalls(I),
-  () => sdkCancelsOnlyFirst(I),
-  () => absorbedAfterExit(I)));
+// Each part with the id a gate-integrity test removes it by.
+const S13_PARTS = [['part1', cancelInterruptsOnce],
+  ['part2', namesLaterCancel], ['part3', laterCancelInert],
+  ['sends', callsAfterCancelAreSends], ['sdk', sdkCancelsCalls],
+  ['part4', (I) => sdkCancelsOnlyFirst(I) ?? absorbedAfterExit(I)]];
+
+// A statement's parts, less those named in `off`, as one check.
+const parts = (list, off) => (I) => firstFailure(
+  list.filter(([id]) => !off.has(id)), ([, part]) => part(I));
+
+const S13of = (off) => perAttempt(parts(S13_PARTS, off));
+const S13 = S13of(new Set());
 
 // ----------------------------------------------------------------- S14
 
@@ -1139,26 +1243,80 @@ const compChildIntact = (idx, targets, children, killed) => {
 const cutSummary = (I) => ({ targets: cancelTargets(I.att.journalOut),
   killed: I.att.end.kind === 'killed' });
 
-const attachDelivered = (I, idx) => {
+// The compensation send `idx`: its op, its owner (the fiber that issued
+// it), and its attach's result R if the race consumed R in the attempt.
+const compensationResult = (I, idx) => {
   const send = I.cmdOf(idx);
-  const op = send.op;
   const attach = cmdEntries(I.att.journalOut)
     .find((e) => e.cmd.c === 'attach' && e.cmd.target === send.key);
-  const notif = attach && I.att.journalOut
-    .find((e) => e.e === 'notif' && e.of === attach.idx);
-  const q = notif ? consumePosOf(I, notif.idx) : Infinity;
-  const owner = I.prog.ops.get(op)?.fiber;
-  const interrupted = I.interrupts.some((x) => x.fiber === owner
-    && x.pos > issuePosOf(I, idx) && x.pos < q);
-  if (q === Infinity || interrupted || !(I.rootExit > q)) return null;
-  const d = I.delivers.find((x) => x.op === op && x.pos > q);
-  return d && d.pos < I.rootExit && same(d.value, notif.value) ? null
-    : fail('finalizer did not receive the child outcome', { op, notif, d });
+  const R = attach && I.att.journalOut.find((e) => e.e === 'notif'
+    && e.of === attach.idx && !isIdValue(e.value));
+  const q = R ? consumePosOf(I, R.idx) : Infinity;
+  const owner = I.issues.find((i) => i.cmdIdx === idx)?.fiber;
+  return q <= I.cut ? { op: send.op, owner, R, q } : null;
 };
 
-const S14d = {
-  attempt: (I) => firstFailure([...compensations(I)],
-    (idx) => attachedOnce(I, idx) ?? attachDelivered(I, idx)),
+const evOf = (I, t) => I.ev.filter((e) => e.t === t && e.pos <= I.cut);
+const turnFor = (I, idx) => I.segments.find((s) => s.cause === 'journal'
+  && s.entryIdx === idx && s.start <= I.cut) ?? null;
+const turnsAbove = (I, c, until) => journalSegments(I).some((s) =>
+  s.entryIdx > c.R.idx && s.start > c.q && s.start < until && s.start <= I.cut);
+const releasesOf = (I, c) => evOf(I, 'release')
+  .filter((r) => r.fiber === c.owner && r.op === c.op);
+
+// Clause 1: R is delivered in its turn, to F, as op o with R's value.
+const deliveredR = (I, c) => evOf(I, 'deliver').some((d) =>
+  d.turn === c.R.idx && d.fiber === c.owner && d.op === c.op
+  && same(d.value, c.R.value));
+
+// Clause 2 (M1): no turn names R, and F released o before the root's exit,
+// naming a turn below R or before R reached the queue.
+const releasedFirst = (I, c) => !turnFor(I, c.R.idx)
+  && releasesOf(I, c).some((r) => r.pos < I.rootExit
+    && ((typeof r.turn === 'number' && r.turn < c.R.idx) || r.pos < c.q));
+
+// Clause 3 (§8): F is a daemon, R was still queued at the root's exit, and
+// closing released o.
+const queuedAtExit = (I, c) => I.prog.daemon.get(c.owner) === true
+  && !turnFor(I, c.R.idx) && !turnsAbove(I, c, I.rootExit)
+  && releasesOf(I, c).some((r) => r.pos > I.rootExit);
+
+const CUT_ENDS = new Set(['crashed', 'killed', 'ended', 'retry', 'suspended']);
+const samplePendingAtEnd = (I) => I.issues.some((i) => i.pos <= I.cut
+  && i.cmd?.op === 'sample' && !I.samples.some((s) => s.cmdIdx === i.cmdIdx
+    && s.pos <= I.cut));
+
+// Clause 4's reasons R was not delivered (ruling 10 for a missing turn).
+const undeliveredReason = (I, c) => {
+  const seg = turnFor(I, c.R.idx);
+  const w = workOf(I, seg);
+  if (I.att.end.kind === 'suspended') return samplePendingAtEnd(I);
+  if (!w || c.q > I.freeze) return true;
+  const quiet = !I.ev.slice(w.start, w.end).some((e) => e.t === 'deliver');
+  return quiet && stoppedIn(I, w.start, w.end);
+};
+
+// Clause 4: the attempt ends with no root exit, before R could be
+// delivered.
+const cutBefore = (I, c) => I.rootExit === Infinity
+  && CUT_ENDS.has(I.att.end.kind) && !turnsAbove(I, c, Infinity)
+  && (c.q > I.freeze || undeliveredReason(I, c));
+
+const attachDelivered = (I, idx) => {
+  const c = compensationResult(I, idx);
+  const ok = !c || deliveredR(I, c) || releasedFirst(I, c)
+    || queuedAtExit(I, c) || cutBefore(I, c);
+  return ok ? null
+    : fail('finalizer did not receive the child outcome', { op: c.op, R: c.R });
+};
+
+const S14D_PARTS = (I) => [['twice', (idx) => attachedOnce(I, idx)],
+  ['lost', (idx) => attachDelivered(I, idx)]];
+
+const S14dOf = (off) => ({
+  attempt: (I) => firstFailure([...compensations(I)], (idx) =>
+    firstFailure(S14D_PARTS(I).filter(([id]) => !off.has(id)),
+      ([, part]) => part(idx))),
   summarize: (I) => ({ comps: [...compensations(I)], ...cutSummary(I) }),
   final: (sums, h) => {
     const targets = sums.flatMap((s) => s.targets);
@@ -1166,48 +1324,146 @@ const S14d = {
     return firstFailure(sums.flatMap((s) => s.comps),
       (idx) => compChildIntact(idx, targets, h.children, killed));
   },
-};
+});
+const S14d = S14dOf(new Set());
 
 // ----------------------------------------------------------------- S15
 
-// A fiber's exit releases the calls it issued and never awaited (cause
-// "exit"); like an interruption, that is an occasion to cancel them (M15).
-const exitedBefore = (I, op, fiber, pos) => I.ev.some((e) =>
-  e.t === 'release' && e.cause === 'exit' && e.op === op
-  && e.fiber === fiber && e.pos < pos);
+// S15 computes the cancels §1.3 owes (HISTORY.md, "What the executor
+// owes") and compares them exactly with the executor's cancelCall issues.
+// A call or send that is not a compensation, released by its owner and
+// not completed, owes one cancel once its id is recorded (an id consumed
+// outside the freeze), in an exact window (F2):
+// - released before its id: the next event after the id's consume, apart
+//   from `done`s; only a stop right there (a freeze next, or a stopping
+//   end with no event left) excuses it;
+// - released after its id: after the release, within the work holding the
+//   release (to the next consume or turn); a stop in that work excuses it.
+// Each cancel must be the one an obligation's window holds; each
+// obligation must be met; at an output end every released call has its
+// id recorded and its cancel. Obligations are read from the whole trace,
+// as the monitor reads them, and a failure counts if it lies within the
+// cut (coordinator ruling 9).
+const NOT_CANCELLED = "interrupted fiber's call not cancelled";
 
-const overInterrupted = (I, op, fiber, pos) =>
-  I.interrupts.some((x) => x.fiber === fiber && x.pos < pos)
-  || exitedBefore(I, op, fiber, pos)
-  || (!I.prog.daemon.get(fiber) && rootCancelPos(I) < pos)
-  || I.closing <= pos;
+const callIssues = (I) => I.issues.filter((i) => i.pos <= I.cut
+  && ['call', 'send'].includes(i.cmd?.c));
 
-const cancelObligation = (I, op, r, comps) => {
-  const iss = opIssue(I, op, new Set(['call', 'send']));
-  if (!iss || comps.has(iss.cmdIdx) || r > I.cut) return null;
-  if (resultConsumePos(I, op) < r) return null;
-  // At once if the id has arrived, else as soon as it arrives: after both
-  // the release and the id's consumption, before the race consumes again.
-  const idPos = idConsumePos(I, iss.cmdIdx);
-  const deadline = nextConsumeAfter(I, Math.max(r, idPos));
-  const timely = executorCancels(I).some((x) => x.cmd.target === iss.cmdIdx
-    && x.pos >= r && x.pos > idPos && x.pos < deadline);
-  const owed = deadline <= I.cut || I.att.end.kind === 'output';
-  const from = Math.max(r, idPos);
-  return timely || !owed ? null
-    : fail('interrupted fiber\'s call not cancelled', { op, release: r, from });
+const ownerRelease = (I, i) => evOf(I, 'release').find((r) =>
+  r.op === i.cmd.op && r.fiber === I.prog.ops.get(i.cmd.op)?.fiber) ?? null;
+
+// Each call or send issued, once, over the whole trace.
+const allCalls = (I) => I.issues.filter((i, k, all) =>
+  ['call', 'send'].includes(i.cmd?.c)
+  && all.findIndex((x) => x.cmdIdx === i.cmdIdx) === k);
+const firstOwnerRelease = (I, i) => I.ev.find((r) => r.t === 'release'
+  && r.op === i.cmd.op && r.fiber === I.prog.ops.get(i.cmd.op)?.fiber);
+const nextNotDone = (I, pos) =>
+  I.ev.find((e) => e.pos > pos && e.t !== 'done') ?? null;
+const workEndAfter = (I, pos) => I.ev.find((e) => e.pos > pos
+  && (e.t === 'consume' || e.t === 'turn'))?.pos ?? I.ev.length;
+
+// Where the race consumed the id that records call or send `cmdIdx`: the
+// journal's first id notification of that command, consumed or not
+// (HISTORY.md, "Recorded"); a later id records nothing (review F1).
+const recordingIdPos = (I, cmdIdx) => {
+  const first = I.att.journalOut.find((e) => e.e === 'notif'
+    && e.of === cmdIdx && isIdValue(e.value));
+  return first ? consumePosOf(I, first.idx) : Infinity;
 };
 
-const cancelsAreOwed = (I, comps) => firstFailure(executorCancels(I), (x) => {
-  const target = I.cmdOf(x.cmd.target);
-  const op = target?.op;
-  const owner = I.prog.ops.get(op)?.fiber;
-  if (!['call', 'send'].includes(target?.c)) return fail('executor cancelled a non-call', x);
-  if (comps.has(x.cmd.target)) return fail('executor cancelled a compensation', x);
-  if (resultConsumePos(I, op) < x.pos) return fail('executor cancelled a completed call', x);
-  return overInterrupted(I, op, owner, x.pos) ? null
-    : fail('executor cancelled a call of a fiber it did not interrupt', x);
-});
+// The cancel `i` owes, with its window, or null.
+const obligationOf = (I, i, comps) => {
+  const r = firstOwnerRelease(I, i);
+  const q = recordingIdPos(I, i.cmdIdx);
+  if (!r || comps.has(i.cmdIdx) || !(q < I.freeze)) return null;
+  if (completedBefore(I, i, Math.max(r.pos, q))) return null;
+  return r.pos < q ? { idx: i.cmdIdx, next: nextNotDone(I, q) }
+    : { idx: i.cmdIdx, from: r.pos, until: workEndAfter(I, r.pos) };
+};
+const obligations = (I, comps) => allCalls(I)
+  .map((i) => obligationOf(I, i, comps)).filter(Boolean);
+
+const cancels = (idx) => (i) => i.cmd?.c === 'cancelCall'
+  && i.cmd.by === 'executor' && i.cmd.target === idx;
+// The cancel that meets an obligation: the id's next event, or the first
+// cancel in the release's window.
+const metBy = (I, ob) => {
+  const mine = I.issues.filter(cancels(ob.idx));
+  if (!ob.until) return mine.find((i) => i.pos === ob.next?.pos) ?? null;
+  return mine.find((i) => i.pos > ob.from && i.pos < ob.until) ?? null;
+};
+
+// Where an unmet obligation fails, or null if a stop excuses it; Infinity
+// stands for the attempt's end.
+const missedAt = (I, ob) => {
+  if (!ob.until) {
+    if (ob.next?.t === 'freeze') return null;
+    return ob.next ? ob.next.pos : Infinity;
+  }
+  if (I.freeze > ob.from && I.freeze < ob.until) return null;
+  return ob.until < I.ev.length ? ob.until : Infinity;
+};
+const counts = (I, pos) => (pos === Infinity ? !endStops(I) : pos <= I.cut);
+
+// The commands whose result completes call or send `i`: a call itself; a
+// send's attach (a send has no result other than its id).
+const completedBefore = (I, i, pos) => {
+  const of = new Set(i.cmd.c === 'call' ? [i.cmdIdx]
+    : cmdEntries(I.att.journalOut).filter((e) => e.cmd.c === 'attach'
+      && e.cmd.target === i.cmd.key).map((e) => e.idx));
+  return I.consumes.some((c) => c.pos < pos && c.entry?.e === 'notif'
+    && of.has(c.entry.of) && !isIdValue(c.entry.value));
+};
+
+const recordedPos = (I, i) => {
+  const q = recordingIdPos(I, i.cmdIdx);
+  return q < I.freeze && q <= I.cut ? q : Infinity;
+};
+
+const cancelPositions = (I, idx) => executorCancels(I)
+  .filter((x) => x.pos <= I.cut && x.cmd.target === idx).map((x) => x.pos);
+
+// Each obligation is met in its window, unless a stop excuses it.
+const owedAnswered = (I, comps) => firstFailure(obligations(I, comps),
+  (ob) => {
+    const at = metBy(I, ob) ? null : missedAt(I, ob);
+    return at !== null && counts(I, at)
+      ? fail(NOT_CANCELLED, { idx: ob.idx, at }) : null;
+  });
+
+// The output rule: every released call or non-compensation send that has
+// not completed has its id recorded and its cancel issued.
+const outputCancels = (I, comps) => {
+  if (I.att.end.kind !== 'output') return null;
+  return firstFailure(callIssues(I), (i) => {
+    const r = ownerRelease(I, i);
+    if (!r || comps.has(i.cmdIdx) || completedBefore(I, i, I.cut + 1)) {
+      return null;
+    }
+    const ok = recordedPos(I, i) < Infinity
+      && cancelPositions(I, i.cmdIdx).length > 0;
+    return ok ? null : fail(NOT_CANCELLED, { op: i.cmd.op, output: true });
+  });
+};
+
+// Why a cancel meets no obligation in its window.
+const unowedReason = (I, x, comps) => {
+  const i = allCalls(I).find((c) => c.cmdIdx === x.cmd.target);
+  if (!i) return 'executor cancelled a non-call';
+  if (comps.has(i.cmdIdx)) return 'executor cancelled a compensation';
+  if (completedBefore(I, i, x.pos)) {
+    return 'executor cancelled a completed call';
+  }
+  return 'executor cancelled a call of a fiber it did not interrupt';
+};
+
+// Each cancel within the cut is the one an obligation's window holds.
+const cancelsAreOwed = (I, comps) => {
+  const met = new Set(obligations(I, comps).map((ob) => metBy(I, ob)?.pos));
+  return firstFailure(executorCancels(I).filter((x) => x.pos <= I.cut
+    && !met.has(x.pos)), (x) => fail(unowedReason(I, x, comps), x));
+};
 
 const cancelledNotDelivered = (I) => firstFailure(executorCancels(I), (x) => {
   const op = I.cmdOf(x.cmd.target)?.op;
@@ -1215,22 +1471,27 @@ const cancelledNotDelivered = (I) => firstFailure(executorCancels(I), (x) => {
   return d ? fail('a cancelled call\'s result reached a fiber', { x, d }) : null;
 });
 
+// The 409 clause: no cancel interrupt names the turn that delivered a 409.
 const childConflictIsNotCancellation = (I) => firstFailure(
-  I.delivers.filter((d) => d.value?.terminal === '409'), (d) => {
-    const seg = segmentAt(I, d.pos);
-    const x = seg && inSegment(seg, I.interrupts).find((y) => y.cause === 'cancel');
+  evOf(I, 'deliver').filter((d) => d.value?.terminal === '409'
+    && d.turn !== undefined), (d) => {
+    const x = evOf(I, 'interrupt').find((y) => y.cause === 'cancel'
+      && y.turn === d.turn);
     return x ? fail('a child\'s 409 became a cancellation', { d, x }) : null;
   });
 
-const S15 = perAttempt((I) => {
+// Each part with the id a gate-integrity test removes it by.
+const S15_PARTS = [['owed', owedAnswered], ['output', outputCancels],
+  ['extra', cancelsAreOwed],
+  ['delivered', (I) => cancelledNotDelivered(I)],
+  ['conflict', (I) => childConflictIsNotCancellation(I)]];
+
+const S15of = (off) => perAttempt((I) => {
   const comps = compensations(I);
-  const calls = [...I.releases].filter(([op]) => I.prog.ops.get(op).stmt.s === 'call');
-  return checks(
-    () => firstFailure(calls, ([op, r]) => cancelObligation(I, op, r, comps)),
-    () => cancelsAreOwed(I, comps),
-    () => cancelledNotDelivered(I),
-    () => childConflictIsNotCancellation(I));
+  return firstFailure(S15_PARTS.filter(([id]) => !off.has(id)),
+    ([, part]) => part(I, comps));
 });
+const S15 = S15of(new Set());
 
 // ----------------------------------------------------------------- S16
 
@@ -1833,6 +2094,9 @@ const S26 = perAttempt((I) => {
 // ------------------------------------------------------------- exports
 
 const P = (id, statement, spec) => ({ id, statement, spec, check: runSpec(spec) });
+
+// H (hrule.mjs) judges each attempt alone.
+const Hof = (off) => perAttempt((I) => hAttempt(off)(I.program, I.att));
 const Pair = (id, statement, check) => ({ id, statement, check });
 
 /** One predicate per checked statement of #48 part 2. */
@@ -1873,7 +2137,19 @@ export const predicates = [
   P('S23', 'Exit, closing and finalizers', S23),
   P('S25', 'First warning', S25),
   P('S26', 'Second warning', S26),
+  P('H', 'Recorded causes agree with the journal, program and trace (H1-H7)',
+    Hof(new Set())),
 ];
+
+// Each predicate with its parts removed, for the gate-integrity tests.
+const PARTED = { H: Hof, S13: S13of, S14d: S14dOf, S15: S15of };
+
+/**
+ * The check of predicate `id` with the rules or parts named in `off`
+ * removed (H's rule ids, or a statement's part ids), so that a test can
+ * show a must-fail history is rejected by the rule it relies on.
+ */
+export const withoutRules = (id, off) => runSpec(PARTED[id](new Set(off)));
 
 const samePrograms = (pred) => (a, b) =>
   (same(a.program, b.program) ? pred(a, b) : null);
