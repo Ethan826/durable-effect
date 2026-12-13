@@ -3,16 +3,17 @@
 // Three witnesses from #55, and one replayed cancel, must show one
 // `sdkIssue` each at known indices. Every history at 1-2-1, and random
 // walks over a seeded sample at 2-3-3, must keep the event's contract
-// (see checkAttempt). Prints `all passed`, or FAIL and exits 1.
+// (see checkAttempt). causes.corpus.mjs's forced mismatch at an SDK slot
+// must pass too. Prints `all passed`, or FAIL and exits 1.
 // Usage: node sdkissue.check.mjs
 
 import * as M from "./model.mjs";
+import { sdkSlotProblem } from "./causes.corpus.mjs";
 
 const OPTIONS = { limits: { readings: [0] } };
 const EXHAUST = { fibers: 1, statements: 2, ops: 1 };
 const SAMPLE = { bounds: { fibers: 2, statements: 3, ops: 3 }, size: 200 };
 const WALKS = 20;
-
 const fiber = (body) => ({ fibers: [{ id: "f0", daemon: false, body }] });
 const PATH_AB = ["sample:0:0", "tick", "tick", "tick", "settle:2", "ack:2",
   "cancel", "suspend", "cancel", "ended"];
@@ -40,20 +41,16 @@ const WITNESSES = [
     path: ["sample:0:0", "cancel", "suspend", "cancel", "suspend"],
     program: fiber([{ s: "call", op: "c1", result: "ok" }]) },
 ];
-
 const fail = (message) => (console.log(`FAIL ${message}`), process.exit(1));
 const replay = (program, path) => {
   let state = M.initial(program, OPTIONS);
   for (const choice of path) state = M.step(state, choice);
   return M.history(state);
 };
-
 const isSdkIssue = (event) => event.t === "sdkIssue";
 const signalOf = ({ cmdIdx, signalIdx }) => ({ cmdIdx, signalIdx });
-
 const witnessAttempt = (witness) =>
   replay(witness.program, witness.path).attempts[1];
-
 const checkWitness = (witness) => {
   const attempt = witnessAttempt(witness);
   const found = attempt ? attempt.trace.filter(isSdkIssue) : [];
@@ -64,20 +61,22 @@ const checkWitness = (witness) => {
       `expected ${want}`);
   }
 };
-
 const isSdkCancel = (entry) =>
   entry && entry.e === "cmd" && entry.cmd.c === "cancelCall" &&
   entry.cmd.by === "sdk";
 const isCmd = (entry) => entry.e === "cmd";
 const indexOf = (entry) => entry.idx;
 const cmdIndices = (journal) => journal.filter(isCmd).map(indexOf);
+// A mismatch attempt's last issue was never persisted, so it occupies no
+// SDK command slot (de-19, F4); it is left out.
+const persisted = ({ trace, end }) => end.detail === "mismatch" &&
+  trace.at(-1)?.t === "issue" ? trace.slice(0, -1) : trace;
 
 // An event that announces a command the attempt issued: the executor's
 // `issue` when it got an index, or an `sdkIssue`.
 const announcesIssue = (event) =>
   (event.t === "issue" && event.cmdIdx >= 0) || isSdkIssue(event);
 const eventCmdIdx = (event) => event.cmdIdx;
-
 // Commands the attempt appended are announced in journal order.
 const liveProblem = (attempt, order) => {
   const isNew = (idx) => idx >= attempt.journalIn.length;
@@ -87,13 +86,11 @@ const liveProblem = (attempt, order) => {
   return `appended ${JSON.stringify(added)}, announced ` +
     `${JSON.stringify(got)}`;
 };
-
 // The cancel entries the trace consumed.
 const isConsume = (event) => event.t === "consume";
 const consumedEntry = (event) => event.entryIdx;
 const consumedIndices = (trace) =>
   new Set(trace.filter(isConsume).map(consumedEntry));
-
 // A3: the SDK issues its cancels when its await observes a signal, before
 // that signal's `consume`. So if the trace consumes every cancel entry
 // before a replayed sdk cancelCall, the attempt reached and issued it.
@@ -139,7 +136,7 @@ const issuerProblem = (attempt, event, kinds) => {
 };
 
 const kindProblem = (attempt, sdkSet) => {
-  const announced = attempt.trace.filter(announcesIssue);
+  const announced = persisted(attempt).filter(announcesIssue);
   const kinds = new Map();
   for (const event of announced) {
     const problem = issuerProblem(attempt, event, kinds);
@@ -244,6 +241,9 @@ const main = () => {
     for (let i = 0; i < WALKS; i += 1) walk(program);
   }
   report(`2-3-3 sample of ${SAMPLE.size}, ${WALKS} walks each`);
+  const forced = sdkSlotProblem(M, checkAttempt);
+  if (forced) fail(`forced mismatch at an SDK slot: ${forced}`);
+  console.log("forced mismatch at an SDK slot (outside the domain): passes");
   console.log("all passed");
 };
 

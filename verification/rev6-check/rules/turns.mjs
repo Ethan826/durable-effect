@@ -34,7 +34,8 @@ export const awaitOps = (exec, io, fiber, names) => {
 const winRace = (exec, io, fiber, ops, winner) => {
   const losers = ops.filter((op) => op !== winner && op.status === "pending");
   if (losers.length > 0) {
-    io.emit({ t: "interrupt", fiber: fiber.id, cause: "race" });
+    const turn = exec.turnRef;
+    io.emit({ t: "interrupt", fiber: fiber.id, cause: "race", turn });
   }
   for (const op of losers) releaseOp(exec, io, op, "race");
   return true;
@@ -57,7 +58,8 @@ const onDelivered = (exec, io, fiber, op) => {
 const deliver = (exec, io, op, value) => {
   op.status = "done";
   op.result = value;
-  io.emit({ t: "deliver", fiber: op.fiber, op: op.op, value });
+  const turn = exec.turnRef;
+  io.emit({ t: "deliver", fiber: op.fiber, op: op.op, value, turn });
   const fiber = exec.fibers[op.fiber];
   if (fiber.wait && fiber.wait.ops.includes(op.op)) {
     onDelivered(exec, io, fiber, op);
@@ -66,12 +68,22 @@ const deliver = (exec, io, op, value) => {
 
 // ---- the cause queue and turns (§3, §4, C19, M1) ----
 
+// sampleToCancel, a control mutant: the cancel takes over the sample that
+// the displaced cause's turn issued. The work that follows still belongs
+// to that turn, the only one whose `turn` event the trace holds, so the
+// cancel carries its reference (`ref`) and the displaced cause drops any
+// it had, since it will take a turn of its own.
+const takeOverSample = (exec, cause) => {
+  const displaced = { ...exec.turnCause };
+  delete displaced.ref;
+  exec.causes.unshift(displaced);
+  exec.turnCause = { ...cause, ref: refOf(exec.turnCause) };
+};
+
 const placeCancel = (exec, cause) => {
   const sampleOwned = exec.turnCause && exec.sampleIdx !== null;
   if (mutant(exec, "sampleToCancel") && sampleOwned) {
-    exec.causes.unshift(exec.turnCause);
-    exec.turnCause = cause;
-    return;
+    return takeOverSample(exec, cause);
   }
   if (mutant(exec, "cancelOvertakes")) exec.causes.unshift(cause);
   else exec.causes.push(cause);
@@ -93,6 +105,9 @@ const fiberStopped = (exec, cause) =>
 
 // AMBIGUOUS: the turn event is emitted when the turn takes its cause and
 // issues its sample, not when the sample is applied.
+/** The next turn takes the head of the cause queue: it emits its `turn`
+ * event and issues its sample, whose cause names that turn. A result
+ * whose fiber has stopped awaiting it is dropped instead (M1). */
 export const takeHead = (exec, io) => {
   const cause = exec.causes.shift();
   if (fiberStopped(exec, cause) && !mutant(exec, "noM1")) {
@@ -104,7 +119,14 @@ export const takeHead = (exec, io) => {
   io.emit(cause.kind === "first"
     ? { t: "turn", cause: "first" }
     : { t: "turn", cause: "journal", entryIdx: cause.entryIdx });
-  issueSample(exec, io);
+  issueSample(exec, io, refOf(cause));
+};
+
+/** The TurnRef of a first or journal turn taking `cause`. Only a cancel
+ * that took over another turn's sample (sampleToCancel) has `ref`. */
+export const refOf = (cause) => {
+  if (cause.ref !== undefined) return cause.ref;
+  return cause.kind === "first" ? "first" : cause.entryIdx;
 };
 
 // §4: L := max(L, s), then a delivered link credits its anchor plus d.
@@ -125,7 +147,8 @@ const actOnResult = (exec, io, cause, reading, before) => {
   if (op.status !== "pending") return;
   if (op.kind !== "sleep") return deliver(exec, io, op, cause.value);
   credit(exec, op, reading, before);
-  if (op.links.length > 0) return issueLink(exec, io, op);
+  const link = { by: "link", prev: op.idx };
+  if (op.links.length > 0) return issueLink(exec, io, op, link);
   deliver(exec, io, op, cause.value);
 };
 
@@ -145,6 +168,9 @@ const actOnCause = (exec, io, cause, reading, before) => {
   if (cause.kind === "cancel") actOnCancel(exec, io);
 };
 
+/** A turn's sample has been consumed: it updates L, then runs the turn's
+ * work (its cause, then the fibers), with `exec.turnRef` naming the turn
+ * for the length of that work only. */
 export const applySample = (exec, io, entry) => {
   const reading = entry.value.ok;
   const before = exec.L;
@@ -154,10 +180,12 @@ export const applySample = (exec, io, entry) => {
   const cause = exec.turnCause;
   exec.turnCause = null;
   exec.inTurn = true;
+  exec.turnRef = refOf(cause);
   actOnCause(exec, io, cause, reading, before);
   markActed(exec, cause);
   runFibers(exec, io);
   runDeferred(exec, io);
+  exec.turnRef = null;
   exec.inTurn = false;
   if (exec.L > MAX_SAFE) recordViolation(exec, io, "overflow");
 };

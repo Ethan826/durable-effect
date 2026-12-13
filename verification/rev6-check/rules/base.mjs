@@ -13,6 +13,7 @@ export const createExecutor = (program, config) => ({
   cfg: config, program,
   fibers: {}, runQueue: [], ops: {}, byCmd: {},
   causes: [], turnCause: null, sampleIdx: null, causeSeq: 0, acted: {},
+  turnRef: null,
   L: null, opCount: 0,
   cancelConsumed: false, cancelled: false, lateCancel: false,
   rootExit: null, closing: false, closingTurn: false, violations: [],
@@ -23,16 +24,27 @@ export const createExecutor = (program, config) => ({
 
 // ---- commands (§6's count) ----
 
-export const issueCmd = (exec, io, cmd, fiber) => {
+// exec.turnRef names the turn whose work is running (HISTORY.md's
+// TurnRef): set only for the length of one synchronous turn's work
+// (applySample or startClosing) and null between steps, so it adds
+// nothing to the state key.
+/** Issue `cmd` for `fiber` (null for the executor) and trace it as an
+ * `issue` event with `cause`, its IssueCause; returns its cmdIdx. */
+export const issueCmd = (exec, io, cmd, fiber, cause) => {
   const idx = io.issue(cmd);
   if (cmd.c !== "cancelCall") exec.opCount += 1;
-  io.emit({ t: "issue", fiber, cmdIdx: idx, cmd });
+  io.emit({ t: "issue", fiber, cmdIdx: idx, cmd, cause });
   exec.lastVisible = io.now();
   return idx;
 };
 
-export const issueSample = (exec, io) => {
-  const idx = issueCmd(exec, io, { c: "run", op: "sample" }, null);
+/** The cause of a command handler code starts in the current turn. */
+export const byFiber = (exec) => ({ by: "fiber", turn: exec.turnRef });
+
+/** The turn's own clock sample; `turn` names the turn taking it. */
+export const issueSample = (exec, io, turn) => {
+  const cmd = { c: "run", op: "sample" };
+  const idx = issueCmd(exec, io, cmd, null, { by: "sample", turn });
   exec.sampleIdx = idx;
   exec.byCmd[idx] = { role: "sample" };
 };
@@ -43,7 +55,7 @@ export const startAttempt = (exec, io) => {
   exec.turnCause = { kind: "first" };
   exec.inTurn = true;
   io.emit({ t: "turn", cause: "first" });
-  issueSample(exec, io);
+  issueSample(exec, io, "first");
   exec.inTurn = false;
 };
 
@@ -102,7 +114,10 @@ export const abortRun = (exec, io, op, cause) => {
   io.abortSignal(op.idx);
 };
 
-export const cancelCallOp = (exec, io, op) => {
+/** The executor cancels a call. `cause` is { by: "release" } when a
+ * release owes the cancel, or { by: "id" } when the call's id does; with
+ * no id yet the cancel waits, and the id's arrival will owe it. */
+export const cancelCallOp = (exec, io, op, cause) => {
   if (op.cancelIssued) return;
   if (!op.idArrived) {
     op.mustCancel = true;
@@ -110,7 +125,7 @@ export const cancelCallOp = (exec, io, op) => {
   }
   op.cancelIssued = true;
   const cmd = { c: "cancelCall", target: op.idx, by: "executor" };
-  issueCmd(exec, io, cmd, null);
+  issueCmd(exec, io, cmd, null, cause);
 };
 
 // C12; dropUnstarted is C12 off. AMBIGUOUS: a run whose result the race
@@ -124,13 +139,19 @@ const releaseRun = (exec, io, op) => {
   abortRun(exec, io, op, "interrupt");
 };
 
-// §3, C27, C29: a compensation send is never cancelled.
+// §3, C27, C29: a compensation send is never cancelled. The base model
+// never issues the cancelCompensation mutant's cancel, so it gets the
+// cause the base model records for an executor cancel owed by an id: the
+// send's first id entry (ruling R3). With no id yet, the id's arrival
+// owes it anyway.
 const releaseCall = (exec, io, op) => {
   if (op.consumed) return;
-  if (!op.send) return cancelCallOp(exec, io, op);
+  const cause = { by: "release", turn: exec.turnRef };
+  if (!op.send) return cancelCallOp(exec, io, op, cause);
   op.attachRetired = true;
-  if (!op.compensation || mutant(exec, "cancelCompensation")) {
-    cancelCallOp(exec, io, op);
+  if (!op.compensation) return cancelCallOp(exec, io, op, cause);
+  if (mutant(exec, "cancelCompensation")) {
+    cancelCallOp(exec, io, op, { by: "id", entryIdx: op.idEntry });
   }
 };
 
@@ -140,7 +161,8 @@ const releaseCall = (exec, io, op) => {
 export const releaseOp = (exec, io, op, cause) => {
   if (op.status !== "pending") return;
   op.status = "released";
-  io.emit({ t: "release", fiber: op.fiber, op: op.op, cause });
+  const turn = exec.turnRef;
+  io.emit({ t: "release", fiber: op.fiber, op: op.op, cause, turn });
   if (op.kind === "run") releaseRun(exec, io, op);
   if (op.kind === "call") releaseCall(exec, io, op);
 };

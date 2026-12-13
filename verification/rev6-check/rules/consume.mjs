@@ -24,21 +24,27 @@ const consumeDeadline = (exec, io, op) => {
   if (!op.consumed) abortRun(exec, io, op, "deadline"); // C23
 };
 
-// §3, M3, M10: an id lets the executor cancel the call or attach.
-const consumeId = (exec, io, op) => {
+// §3, M3, M10: an id lets the executor cancel the call or attach. The
+// owed command's cause names the id entry, which is the call's first:
+// once it has arrived the id leaves the race.
+const consumeId = (exec, io, op, entry) => {
   op.idArrived = true;
-  if (op.mustCancel) return cancelCallOp(exec, io, op);
+  op.idEntry = entry.idx;
+  const cause = { by: "id", entryIdx: entry.idx };
+  if (op.mustCancel) return cancelCallOp(exec, io, op, cause);
   const live = op.status === "pending" && !op.attachRetired;
-  if (op.send && live && !exec.closing) issueAttach(exec, io, op);
+  if (op.send && live && !exec.closing) issueAttach(exec, io, op, cause);
 };
 
 // C22, withdrawn: re-attach every pending attach after a cancel signal.
+// The base model never issues this attach; it gets the cause the base
+// model records for an attach, the send's first id entry (de-19, F3).
 const reattach = (exec, io) => {
   for (const op of Object.values(exec.ops)) {
     const pending = op.send && op.attachIdx !== null && !op.consumed;
     if (!pending || op.status !== "pending") continue;
     exec.byCmd[op.attachIdx] = { role: "retired" };
-    issueAttach(exec, io, op);
+    issueAttach(exec, io, op, { by: "id", entryIdx: op.idEntry });
   }
 };
 
@@ -93,7 +99,7 @@ export const onConsume = (exec, io, entry) => {
   const role = exec.byCmd[entry.of];
   if (!role) return;
   if (entry.value.invocationId !== undefined) {
-    return consumeId(exec, io, exec.ops[role.op]);
+    return consumeId(exec, io, exec.ops[role.op], entry);
   }
   consumeRole(exec, io, role, entry);
 };

@@ -1,7 +1,7 @@
 // rules/statements.mjs: executing statements, and starting durable
 // operations (runs, sleeps as chains of links, calls and sends).
 
-import { LINK_MAX, issueCmd, mutant } from "./base.mjs";
+import { LINK_MAX, byFiber, issueCmd, mutant } from "./base.mjs";
 import { NO_ERRORS, errorOf, failure, spawnFiber } from "./fibers.mjs";
 import { awaitOps } from "./turns.mjs";
 import { recordViolation } from "./closing.mjs";
@@ -82,6 +82,7 @@ const newOp = (exec, fiber, stmt, kind) => {
     links: [], anchor: null, linkMs: 0,
     send: false, compensation: false, idArrived: false, mustCancel: false,
     cancelIssued: false, attachIdx: null, attachRetired: false,
+    idEntry: null,
   };
   exec.ops[stmt.op] = op;
   return op;
@@ -113,13 +114,20 @@ const startRun = (exec, io, fiber, op, stmt) => {
   if (deadline !== undefined && deadline >= exec.cfg.inactivity) {
     return refuseOp(op, fiber, { terminal: "deadlineRefused" }, "terminal");
   }
-  op.idx = issueCmd(exec, io, { c: "run", op: op.op }, fiber.id);
+  const run = { c: "run", op: op.op };
+  op.idx = issueCmd(exec, io, run, fiber.id, byFiber(exec));
   exec.byCmd[op.idx] = { role: "op", op: op.op };
-  if (deadline === undefined) return true;
-  const cmd = { c: "sleep", op: "deadline", ms: deadline };
-  op.deadlineIdx = issueCmd(exec, io, cmd, fiber.id);
-  exec.byCmd[op.deadlineIdx] = { role: "deadline", op: op.op };
+  if (deadline !== undefined) issueDeadline(exec, io, op, deadline);
   return true;
+};
+
+// The run's deadline sleep, issued straight after the run; its cause
+// names the run's cmdIdx.
+const issueDeadline = (exec, io, op, ms) => {
+  const cmd = { c: "sleep", op: "deadline", ms };
+  const cause = { by: "deadline", run: op.idx };
+  op.deadlineIdx = issueCmd(exec, io, cmd, op.fiber, cause);
+  exec.byCmd[op.deadlineIdx] = { role: "deadline", op: op.op };
 };
 
 const splitLinks = (ms) => {
@@ -130,8 +138,10 @@ const splitLinks = (ms) => {
   return links.length > 0 ? links : [0];
 };
 
-// §4: each link records its anchor, the L of the turn that issues it.
-export const issueLink = (exec, io, op) => {
+/** Issue the next link of a sleep (§4); each link records its anchor,
+ * the L of the turn that issues it. `cause`: the first link's is the
+ * fiber's, a later one's names the link whose completion it follows. */
+export const issueLink = (exec, io, op, cause) => {
   op.linkMs = op.links.shift();
   // hostTimeLink, a control mutant: the link reads the host clock.
   if (mutant(exec, "hostTimeLink")) {
@@ -140,13 +150,13 @@ export const issueLink = (exec, io, op) => {
   op.anchor = exec.L;
   op.consumed = false;
   const cmd = { c: "sleep", op: op.op, ms: op.linkMs };
-  op.idx = issueCmd(exec, io, cmd, op.fiber);
+  op.idx = issueCmd(exec, io, cmd, op.fiber, cause);
   exec.byCmd[op.idx] = { role: "op", op: op.op };
 };
 
 const startSleep = (exec, io, op, ms) => {
   op.links = splitLinks(ms);
-  issueLink(exec, io, op);
+  issueLink(exec, io, op, byFiber(exec));
   return true;
 };
 
@@ -165,8 +175,10 @@ const isSend = (exec) =>
 
 const startCall = (exec, io, op) => {
   op.kind = "call";
+  const cause = byFiber(exec);
   if (!isSend(exec)) {
-    op.idx = issueCmd(exec, io, { c: "call", op: op.op }, op.fiber);
+    const cmd = { c: "call", op: op.op };
+    op.idx = issueCmd(exec, io, cmd, op.fiber, cause);
   } else {
     op.send = true;
     // AMBIGUOUS: a compensation is any send issued after the first
@@ -174,14 +186,16 @@ const startCall = (exec, io, op) => {
     op.compensation = exec.cancelled;
     const cmd = { c: "send", op: op.op, key: sendKey(exec, op) };
     op.key = cmd.key;
-    op.idx = issueCmd(exec, io, cmd, op.fiber);
+    op.idx = issueCmd(exec, io, cmd, op.fiber, cause);
   }
   exec.byCmd[op.idx] = { role: "op", op: op.op };
   return true;
 };
 
-export const issueAttach = (exec, io, op) => {
+/** Attach to a send's result, for the send's own fiber. `cause` is
+ * { by: "id" }, naming the send's first id entry. */
+export const issueAttach = (exec, io, op, cause) => {
   const cmd = { c: "attach", op: op.op, target: op.key };
-  op.attachIdx = issueCmd(exec, io, cmd, op.fiber);
+  op.attachIdx = issueCmd(exec, io, cmd, op.fiber, cause);
   exec.byCmd[op.attachIdx] = { role: "attach", op: op.op };
 };

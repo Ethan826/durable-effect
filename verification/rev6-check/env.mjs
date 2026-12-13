@@ -9,7 +9,9 @@
 //   The executor calls an `io` object built by makeIo(env, push):
 //     io.issue(cmd) -> idx          the executor issues a command; live it is
 //                                   appended, on replay it is matched against
-//                                   the journal (a mismatch ends the attempt)
+//                                   the journal (a mismatch ends the attempt
+//                                   once the executor has emitted that
+//                                   command's `issue` event)
 //     io.enterClosure(idx)          the wrapper calls the run's closure
 //     io.refuseClosure(idx)         the wrapper refuses to call it
 //     io.abortSignal(idx)           the executor aborts the run's signal
@@ -168,15 +170,24 @@ const trackCall = (cur, cmd, idx) => {
   if (cmd.c === "call") cur.sdkCalls.push(idx);
 };
 
-const replayCommand = (env, cmd) => {
+// The executor's mismatching command is traced (HISTORY.md, Ends): it
+// gets the replayed index, and the attempt ends when its `issue` event is
+// emitted (makeIo's emit). The SDK's own cancels are not traced on a
+// mismatch (sdkCancels), so theirs ends the attempt at once.
+const replayCommand = (env, cmd, traced) => {
   const cur = env.cur;
   const idx = cur.replay[cur.cursor];
   cur.cursor += 1;
-  if (!sameCmd(env.journal[idx].cmd, cmd)) {
+  if (sameCmd(env.journal[idx].cmd, cmd)) {
+    trackCall(cur, cmd, idx);
+    return idx;
+  }
+  if (!traced) {
     mismatch(env);
     return -1;
   }
-  trackCall(cur, cmd, idx);
+  cur.mismatch = true;
+  cur.endAtIssue = true;
   return idx;
 };
 
@@ -188,12 +199,13 @@ const appendCommand = (env, cmd) => {
   return idx;
 };
 
-const issue = (env, cmd) => {
+// `traced`: the executor's command, whose `issue` event follows.
+const issue = (env, cmd, traced = false) => {
   const cur = env.cur;
   if (!cur || cur.over) return -1;
   cur.lastExchange = env.trueTime;
   return cur.cursor < cur.replay.length
-    ? replayCommand(env, cmd)
+    ? replayCommand(env, cmd, traced)
     : appendCommand(env, cmd);
 };
 
@@ -446,7 +458,8 @@ export const sdkBusy = (cur) =>
 
 // ---- the io object given to the executor ----
 
-const live = (env) => env.cur && !env.cur.over && !env.cur.ending;
+const live = (env) => env.cur && !env.cur.over && !env.cur.ending &&
+  !env.cur.endAtIssue;
 
 const enterClosure = (env, idx, push) => {
   const cur = env.cur;
@@ -491,9 +504,17 @@ const decorate = (env, event) =>
     ? { ...event, trueTime: env.sampleTime[event.cmdIdx] ?? null }
     : event;
 
+// A replay mismatch ends the attempt right after its `issue` event.
+const emit = (env, event) => {
+  const cur = env.cur;
+  if (!cur) return;
+  cur.trace.push(decorate(env, event));
+  if (cur.endAtIssue && event.t === "issue") endAttempt(env, "crashed");
+};
+
 /** The executor's only window on the environment. */
 export const makeIo = (env, push) => ({
-  issue: (cmd) => (live(env) ? issue(env, cmd) : -1),
+  issue: (cmd) => (live(env) ? issue(env, cmd, true) : -1),
   enterClosure: (idx) => live(env) && enterClosure(env, idx, push),
   refuseClosure: (idx) => live(env) && refuseClosure(env, idx),
   abortSignal: (idx) => env.cur && abortSignal(env, idx, push),
@@ -501,7 +522,7 @@ export const makeIo = (env, push) => ({
   returnRetryable: (idx) => live(env) && returnRetryable(env, idx),
   writeOutput: (outcome) => live(env) && writeOutput(env, outcome),
   failRetryable: () => live(env) && endAttempt(env, "retry"),
-  emit: (event) => env.cur && env.cur.trace.push(decorate(env, event)),
+  emit: (event) => emit(env, event),
   now: () => env.trueTime,
 });
 

@@ -52,7 +52,8 @@ export const makeReady = (exec, fiber) => {
  * finished its body and is joining its children is not interrupted. */
 export const interruptFiber = (exec, io, fiber, cause) => {
   if (fiber.status === "done" || fiber.status === "joining") return;
-  io.emit({ t: "interrupt", fiber: fiber.id, cause });
+  const turn = exec.turnRef;
+  io.emit({ t: "interrupt", fiber: fiber.id, cause, turn });
   if (!fiber.interrupt) fiber.interrupt = cause;
   if (fiber.mask > 0 || fiber.status !== "blocked") return;
   for (const name of fiber.wait.ops) {
@@ -67,7 +68,8 @@ const liveChildren = (exec, fiber) =>
 
 // AMBIGUOUS: Effect interrupts a forked child when its parent completes
 // and waits for it before the parent's exit is reported. The child's
-// interrupt cause is taken from the parent's, or "closing" otherwise.
+// interrupt cause is "exit", whatever ended the parent (HISTORY.md's
+// interrupt causes, M15).
 const finishFiber = (exec, io, fiber, exit) => {
   for (const op of Object.values(exec.ops)) {
     if (op.fiber === fiber.id) releaseOp(exec, io, op, "exit");
@@ -76,9 +78,7 @@ const finishFiber = (exec, io, fiber, exit) => {
   if (children.length === 0) return completeFiber(exec, io, fiber, exit);
   fiber.status = "joining";
   fiber.exit = exit;
-  for (const child of children) {
-    interruptFiber(exec, io, child, exit.interrupt ?? "closing");
-  }
+  for (const child of children) interruptFiber(exec, io, child, "exit");
 };
 
 const completeFiber = (exec, io, fiber, exit) => {

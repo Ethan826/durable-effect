@@ -131,14 +131,18 @@ const latchClosing = (exec) => {
   exec.closing = true;
 };
 
+// The local turn's work is this call; later closing steps (a cancel owed
+// when an id arrives) lie outside every turn, so turnRef is cleared.
 const startClosing = (exec, io) => {
   exec.closingTurn = true;
   io.emit({ t: "turn", cause: "local" });
+  exec.turnRef = "local";
   dropCauses(exec);
   for (const fiber of Object.values(exec.fibers)) {
     interruptFiber(exec, io, fiber, "closing");
   }
   runFibers(exec, io);
+  exec.turnRef = null;
 };
 
 // C20, §7.7: ids for every cancel, no executing closure, every settled
