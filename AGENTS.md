@@ -50,3 +50,24 @@ These rules have no tool check yet:
 - named steps in place of inline lambdas;
 - comments that explain why, in plain words;
 - no time, randomness or timers read outside the durable services in handler code.
+
+## Tarlatan sessions: live role draws (owner, 2026-12-16)
+
+When durable-effect work runs under tarlatan (`tl-durable`), the coordinator draws at random which
+client implements each code task, Claude or Codex, at 50-50. The other client runs every review,
+the gate included. The coordinator records each draw and the task's outcome in the tarlatan
+measurement study. Before you open a tl session for a code task, follow the coordinator procedure
+in the tarlatan repository: `docs/plans/2026-12-14-measurement/wave-1/coordinator-procedure.md`.
+Read the top section of `/Users/ethan/Desktop/tarlatan-feedback/RELEASES.md` too. For a drawn
+session, give each client the role the draw names, and skip the section of that file headed "Codex
+economy on this machine".
+
+- The coordinator has not drawn for durable-effect yet. Before the first draw, ask the owner to
+  confirm that durable-effect's code tasks are in the study and that the study's scripts may push
+  anchors to the `measurement-anchors` branch of the tarlatan repository.
+- The coordinator does not draw for tasks that the owner accepts by eye, for releases, or for
+  prose-only tasks.
+- Nobody may change a drawn assignment. Only the owner may opt a task out, change Codex's share, or
+  pause draws, and only before the draw.
+- The measurement repository is `/Users/ethan/Desktop/tarlatan-runs/measurement`. Never open
+  anything under its `sealed/` directory.
