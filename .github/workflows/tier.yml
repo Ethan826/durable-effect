@@ -242,7 +242,7 @@ jobs:
           && steps.resolve.outputs.found == 'true'
         working-directory: .
         run: |
-          npm install --global bun@1.4.5
+          npm install --global bun@1.5.0
           bun install --frozen-lockfile
       # With no record file and a budget of 0, a checker that has the
       # budget stops at once with exit 3; an older one prints its usage
@@ -390,7 +390,7 @@ jobs:
       - name: Install the pinned packages
         working-directory: .
         run: |
-          npm install --global bun@1.4.5
+          npm install --global bun@1.5.0
           bun install --frozen-lockfile
       - name: Predicates
         run: node predicates.test.mjs
@@ -461,7 +461,7 @@ jobs:
       - name: Install the pinned packages
         working-directory: .
         run: |
-          npm install --global bun@1.4.5
+          npm install --global bun@1.5.0
           bun install --frozen-lockfile
       # Uploaded with the records, so the merge can refuse records that
       # other code made (a full rerun whose ref has moved since).
@@ -657,7 +657,7 @@ jobs:
       - name: Install the pinned packages
         working-directory: .
         run: |
-          npm install --global bun@1.4.5
+          npm install --global bun@1.5.0
           bun install --frozen-lockfile
       # Without merge-multiple, each artifact gets its own directory,
       # except that a single match may be extracted straight into the
