@@ -234,6 +234,16 @@ jobs:
         with:
           node-version: 26.6.0
           package-manager-cache: false
+      # From de-21 on the checker imports `effect`, a pinned package, so
+      # install the lockfile's packages with an exactly pinned bun.
+      - name: Install the pinned packages
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          && steps.resolve.outputs.found == 'true'
+        working-directory: .
+        run: |
+          npm install --global bun@1.4.5
+          bun install --frozen-lockfile
       # With no record file and a budget of 0, a checker that has the
       # budget stops at once with exit 3; an older one prints its usage
       # and exits 2.
@@ -375,6 +385,13 @@ jobs:
         with:
           node-version: 26.6.0
           package-manager-cache: false
+      # From de-21 on the checker imports `effect`, a pinned package, so
+      # install the lockfile's packages with an exactly pinned bun.
+      - name: Install the pinned packages
+        working-directory: .
+        run: |
+          npm install --global bun@1.4.5
+          bun install --frozen-lockfile
       - name: Predicates
         run: node predicates.test.mjs
       - name: Monitors
@@ -439,6 +456,13 @@ jobs:
         with:
           node-version: 26.6.0
           package-manager-cache: false
+      # From de-21 on the checker imports `effect`, a pinned package, so
+      # install the lockfile's packages with an exactly pinned bun.
+      - name: Install the pinned packages
+        working-directory: .
+        run: |
+          npm install --global bun@1.4.5
+          bun install --frozen-lockfile
       # Uploaded with the records, so the merge can refuse records that
       # other code made (a full rerun whose ref has moved since).
       - name: Note the checker's tree
@@ -628,6 +652,13 @@ jobs:
         with:
           node-version: 26.6.0
           package-manager-cache: false
+      # From de-21 on the checker imports `effect`, a pinned package, so
+      # install the lockfile's packages with an exactly pinned bun.
+      - name: Install the pinned packages
+        working-directory: .
+        run: |
+          npm install --global bun@1.4.5
+          bun install --frozen-lockfile
       # Without merge-multiple, each artifact gets its own directory,
       # except that a single match may be extracted straight into the
       # path; the merge step takes both layouts. A failed download is
