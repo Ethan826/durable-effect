@@ -11,19 +11,19 @@
 // integrity); removing "H3" removes every H3 rule.
 
 import { programIndex, attemptIndex } from './hrule.index.mjs';
-import { shape } from './hrule.h0.mjs';
+import { decodedThen } from './hrule.h0.mjs';
 import * as h1 from './hrule.h1.mjs';
 import * as h2 from './hrule.h2.mjs';
 import * as h3 from './hrule.h3.mjs';
 import * as h45 from './hrule.h45.mjs';
 import * as h67 from './hrule.h67.mjs';
 
-// H's rules, in the order they are reported: first the shape (H0, R30),
-// then placement and who issued what (H1, H2), then what is owed (H3, H7),
-// then releases, interrupts and deliveries (H4 to H6).
+// H's rules after H0, which decodes the whole history first (de-21), so
+// every field the format lists is present and no rule checks that one is.
+// They are reported in this order: placement and who issued what (H1,
+// H2), then what is owed (H3, H7), then releases, interrupts and
+// deliveries (H4 to H6).
 const PLACEMENT = [
-  ['H0', shape],                    // R30: the history decodes
-  ['fields', h1.fields],            // §4.1: every new field is required
   ['H2.by', h2.by],                 // H2: the cause fits the command
   ['H1.foreign', h1.foreign],       // Terms: foreign resumes out of scope
   ['H1.afterEnd', h1.afterEnd],     // End: nothing after an output end
@@ -86,15 +86,26 @@ const indexed = (program, att) => {
 
 const isOff = (off, id) => off.has(id) || off.has(id.split('.')[0]);
 
+// The earlier of two failures by trace position; on the same position the
+// one found first, by H's rule order (de-21 ruling 4: H's predicate and
+// monitor report the earliest failure).
+const earlier = (best, f) => (f && (!best || f.detail.pos < best.detail.pos)
+  ? f : best);
+
 /**
- * H on one attempt, with the rules named in `off` removed: the first
- * failing rule's earliest failure, or null.
+ * H on one decoded attempt, with the rules named in `off` removed: the
+ * earliest failure of any rule, ties going to the rule listed first, or
+ * null.
  */
 export const hAttempt = (off = new Set()) => (program, att) => {
   const I = indexed(program, att);
-  for (const [id, rule] of H_RULES) {
-    const r = isOff(off, id) ? null : rule(I);
-    if (r) return r;
-  }
-  return null;
+  const judge = ([id, rule]) => (isOff(off, id) ? null : rule(I));
+  return H_RULES.map(judge).reduce(earlier, null);
 };
+
+/**
+ * H on a whole history, with the rules named in `off` removed: H0's
+ * decode, then each attempt that decoded (owner ruling R13).
+ */
+export const hCheck = (off = new Set()) =>
+  decodedThen(hAttempt(off), !off.has('H0'));

@@ -167,13 +167,15 @@ const REPLAY_RUN_T = [...first(), T.fi(2, 'first'), T.consume(3),
   ...jturn(3, 4, 5, 5), T.deliver('r1', ok('v'), 3), T.exit('success'),
   LOCAL()];
 
-// Restate's abort timeout during a run that honours its signal. The events
-// after the cut (end.at) carry no turn: no check reads them.
+// Restate's abort timeout during a run that honours its signal. No check
+// reads the events after the cut (end.at), but H0 decodes them (de-21), so
+// they carry every field the format lists.
 const ENDED = hist(
-  prog([{ s: 'run', op: 'r1', behaviour: 'honour' }, { s: 'await', op: 'r1' }, ret]),
+  prog([{ s: 'run', op: 'r1', behaviour: 'honour' },
+    { s: 'await', op: 'r1' }, ret]),
   [att({ journalOut: CRASH_J0,
     trace: [...first(), T.fi(2, 'first'), T.abort('r1', 'ended'),
-      T.interrupt('f0', 'closing')],
+      T.interrupt('f0', 'closing', 'local')],
     effects: [eff('r1', 'aborted')], end: { kind: 'ended', at: 4 } }),
   att({ n: 1, journalIn: CRASH_J0, journalOut: CRASH_J1,
     trace: REPLAY_RUN_T, effects: [eff('r1', 'ok', { attempt: 1 })] }),
@@ -572,7 +574,8 @@ const RETRY_BAD_ORDER = edit(RETRY2, (h) => {
   const t = h.attempts[0].trace;
   [t[13], t[14]] = [t[14], t[13]];
 });
-const RETRY_DELIVERS = withEvents(RETRY2, 12, [T.deliver('r1', ok('a'))]);
+const RETRY_DELIVERS = withEvents(RETRY2, 12,
+  [T.deliver('r1', ok('a'), 'first')]);
 const RETRY_EARLY_FREEZE = edit(RETRY2, (h) => {
   const t = h.attempts[0].trace;
   [t[11], t[12]] = [t[12], t[11]];
@@ -642,7 +645,8 @@ const TWO_RETRY = hist(
   })]);
 TWO_RETRY.attempts[0].end = { kind: 'retry', at: TWO_RETRY.attempts[0].trace.length - 1 };
 const TWO_RETRY_BAD = edit(TWO_RETRY, (h) => {
-  h.attempts[0].trace = [...first(), T.issue(2), T.issue(3), T.wrapper('r1', 2), T.enter('r1', 2),
+  h.attempts[0].trace = [...first(), T.fi(2, 'first'), T.fi(3, 'first'),
+    T.wrapper('r1', 2), T.enter('r1', 2),
     T.wrapper('r2', 3), T.enter('r2', 3), T.done('r1', 2, 'retryable'),
     T.done('r2', 3, 'retryable'), T.settle('r2', 3, 'retryable'), T.freeze(),
     T.settle('r1', 2, 'retryable'), T.propose('r1', 2, 'retryable'),
@@ -686,11 +690,11 @@ const RECANCEL_OK = hist(RECANCEL_PROGRAM, [
 ], 'cancelled', RECANCEL_CHILD);
 const RECANCEL_BAD = edit(RECANCEL_OK, (h) => {
   const a = h.attempts[1];
-  a.journalOut = [...RECANCEL_J0, ...J(...Array(10).fill(null), S(), N(10, ok(2)), CC(2, 'sdk'),
-    O('cancelled')).slice(10)];
-  a.trace = [...RECANCEL_T0, T.consume(8), T.turn('journal', 8), T.issue(10),
+  a.journalOut = [...RECANCEL_J0, ...J(...Array(10).fill(null), S(),
+    N(10, ok(2)), CC(2, 'sdk'), O('cancelled')).slice(10)];
+  a.trace = [...RECANCEL_T0, T.consume(8), T.turn('journal', 8), T.si(10, 8),
     T.sdkIssue(12, 2, 9), T.consume(9), T.consume(11), T.sample(10, 2),
-    T.interrupt('f0', 'cancel'), T.release('s1', 'interrupt'),
+    T.interrupt('f0', 'cancel', 8), T.release('s1', 'interrupt', 8),
     T.exit('cancelled')];
   a.end.at = a.trace.length - 1;
 });
@@ -721,7 +725,7 @@ const gapAttempt = (journalOut, trace) => att({ journalOut, trace,
 // only then r1 settled and the attempt frozen.
 const DONE_GAP_DELIVERS = hist(GAP_PROGRAM, [gapAttempt(GAP_J, [...GAP_HEAD,
   T.consume(7), ...GAP_SAMPLE_DONE, T.consume(8), T.sample(6, 1),
-  T.deliver('s1', ok()), ...GAP_RETRY])]);
+  T.deliver('s1', ok(), 5), ...GAP_RETRY])]);
 // The base executor's attempt 0: r1 settles and the attempt freezes right
 // after the done; s2's completion is consumed and the sample's closure
 // finishes during the freeze, and nothing is delivered.
@@ -761,8 +765,15 @@ const setTrace = (h, trace, a = 0) => edit(h, (c) => {
   c.attempts[a].trace = trace;
   c.attempts[a].end.at = trace.length - 1;
 });
+// `h` with attempt 0's trace event `pos` replaced by a clock read of `L`.
+const clockAt = (h, pos, L) => edit(h, (c) => {
+  c.attempts[0].trace[pos] = T.clock(L);
+});
 
-const CASES = {
+// One accepted and one rejected history per predicate, in named parts that
+// each meet the house limits (review mxuzcp70-rd6nzt F6). Replay, the race
+// and turns:
+const CASES_REPLAY = {
   // The replay draws 8 where the live attempt drew 7 under the same inputs.
   S1: [CRASH, edit(CRASH, (h) => { h.attempts[1].trace[4] = T.draw(8); })],
   // The replay issues the turn's sample before the journal's run command.
@@ -771,22 +782,30 @@ const CASES = {
     [t[5], t[8]] = [t[8], t[5]];
   })],
   // The live attempt records a violation at position 4; the replay does not.
-  S3: [CRASH, edit(CRASH, (h) => { h.attempts[0].trace[4] = T.violation('other'); })],
+  S3: [CRASH, edit(CRASH, (h) => {
+    h.attempts[0].trace[4] = T.violation('other');
+  })],
   // Both buffered results delivered in one turn.
   S4: [TWO_RUNS, edit(TWO_RUNS, (h) => {
     const a = h.attempts[0];
-    a.journalOut = a.journalOut.slice(0, 8).concat([{ ...O('success'), idx: 8 }]);
-    a.trace = [...a.trace.slice(0, 13), T.deliver('r2', ok('b')), T.exit('success')];
+    a.journalOut = [...a.journalOut.slice(0, 8), { ...O('success'), idx: 8 }];
+    a.trace = [...a.trace.slice(0, 13), T.deliver('r2', ok('b'), 4),
+      T.exit('success')];
     a.end.at = a.trace.length - 1;
   })],
   // A blocked-handler violation while the run's result is still awaited.
-  S6: [BLOCKED, setTrace(RUN, [...first(), T.issue(2), T.violation('blocked')])],
-  // The first journal turn delivers r2 although r1 is at the head of the queue.
+  S6: [BLOCKED, setTrace(RUN, [...first(), T.fi(2, 'first'),
+    T.violation('blocked')])],
+  // The first journal turn delivers r2 though r1 heads the queue.
   S7: [TWO_RUNS, edit(TWO_RUNS, (h) => {
     const t = h.attempts[0].trace;
-    t[12] = T.deliver('r2', ok('b'));
-    t[17] = T.deliver('r1', ok('a'));
+    t[12] = T.deliver('r2', ok('b'), 4);
+    t[17] = T.deliver('r1', ok('a'), 5);
   })],
+};
+
+// The clock, and the draws.
+const CASES_CLOCK = {
   // A second clock read goes backwards.
   'S8.P2': [SLEEPS, edit(SLEEPS, (h) => {
     const t = h.attempts[0].trace;
@@ -794,27 +813,33 @@ const CASES = {
     h.attempts[0].end.at += 1;
   })],
   // The chain's links sum to 4 for a 3 ms sleep.
-  'S8.P3P9': [CHAIN, edit(CHAIN, (h) => { h.attempts[0].journalOut[6].cmd.ms = 2; })],
+  'S8.P3P9': [CHAIN, edit(CHAIN, (h) => {
+    h.attempts[0].journalOut[6].cmd.ms = 2;
+  })],
   // L reads 0 after a sample of 1 was applied.
   'S8.P4': [RUN, edit(RUN, (h) => { h.attempts[0].trace[11] = T.clock(0); })],
   // L reads 3: above true time 2 + E 0 + lead 0.
-  'S8.P5': [SLEEPS, edit(SLEEPS, (h) => { h.attempts[0].trace[18] = T.clock(3); })],
+  'S8.P5': [SLEEPS, clockAt(SLEEPS, 18, 3)],
   // Two overlapping 2 ms sleeps credited as 4 ms.
-  'S8.P6': [SLEEPS, edit(SLEEPS, (h) => { h.attempts[0].trace[18] = T.clock(4); })],
+  'S8.P6': [SLEEPS, clockAt(SLEEPS, 18, 4)],
   // The result is delivered before its turn's sample is applied.
   'S8.P7': [RUN, edit(RUN, (h) => {
     const t = h.attempts[0].trace;
     [t[9], t[10]] = [t[10], t[9]];
   })],
   // The released sleep is credited: L reads 2 with every sample at 0.
-  'S8.P8': [RACE_SLEEP, edit(RACE_SLEEP, (h) => { h.attempts[0].trace[14] = T.clock(2); })],
+  'S8.P8': [RACE_SLEEP, clockAt(RACE_SLEEP, 14, 2)],
   S10: [CRASH, edit(CRASH, (h) => { h.attempts[1].trace[4] = T.draw(8); })],
+};
+
+// Closing, journal order and the first cancel.
+const CASES_ORDER = {
   // Closing issues a durable sleep instead of refusing it.
   S11: [CLOSING, edit(CLOSING, (h) => {
     const a = h.attempts[0];
     a.journalOut.splice(5, 0, { ...C('sleep', 's9', { ms: 1 }), idx: 5 });
     a.journalOut[6].idx = 6;
-    a.trace.push(T.issue(5));
+    a.trace.push(T.fi(5, 'local', 'f1'));
     a.end.at += 1;
   })],
   // The cancellation is delivered before the earlier-journaled result r1.
@@ -822,21 +847,27 @@ const CASES = {
     const a = h.attempts[0];
     a.journalOut = J(S(), N(0, ok(0)), C('run', 'r1'), N(2, ok('v')), X(), S(),
       N(5, ok(1)), S(), N(7, ok(1)), O('cancelled'));
-    a.trace = [...first(), T.issue(2), T.consume(3), T.turn('journal', 4), T.issue(5),
-      T.consume(4), T.consume(6), T.sample(5, 1), T.interrupt('f0', 'cancel'),
-      ...jturn(3, 7, 8, 1), T.deliver('r1', ok('v')), T.exit('cancelled')];
+    a.trace = [...first(), T.fi(2, 'first'), T.consume(3),
+      T.turn('journal', 4), T.si(5, 4), T.consume(4), T.consume(6),
+      T.sample(5, 1), T.interrupt('f0', 'cancel', 4), ...jturn(3, 7, 8, 1),
+      T.deliver('r1', ok('v'), 3), T.exit('cancelled')];
     a.end.at = a.trace.length - 1;
   })],
   // The second cancel signal interrupts the root again.
   S13: [TWO_CANCEL, edit(TWO_CANCEL, (h) => {
-    h.attempts[0].trace.splice(20, 0, T.interrupt('f0', 'cancel'));
+    h.attempts[0].trace.splice(20, 0, T.interrupt('f0', 'cancel', 9));
     h.attempts[0].end.at += 1;
   })],
+};
+
+// Finalizers and compensation keys.
+const CASES_FINALIZERS = {
   // The finalizer's start is refused as if closing had begun.
   S14a: [CANCEL, edit(CANCEL, (h) => {
     const a = h.attempts[0];
     a.journalOut = J(...CANCEL_HEAD_J.slice(0, 6), O('defect'));
-    a.trace = [...CANCEL_HEAD_T.slice(0, 11), T.violation('refusedAtClosing'), T.exit('defect')];
+    a.trace = [...CANCEL_HEAD_T.slice(0, 11),
+      T.violation('refusedAtClosing'), T.exit('defect')];
     a.end.at = a.trace.length - 1;
     h.outcome = { kind: 'defect' };
     h.children = [];
@@ -848,27 +879,36 @@ const CASES = {
     j[8].cmd.target = 'inv-1:4';
     h.children[0].key = 'inv-1:4';
   })],
-  // The second cancel signal makes the executor cancel the compensation child.
+};
+
+// The executor's cancels.
+const CASES_EXECUTOR = {
+  // The second cancel signal makes the executor cancel the compensation
+  // child.
   S14d: [TWO_CANCEL, edit(TWO_CANCEL, (h) => {
     const a = h.attempts[0];
     const out = a.journalOut.pop();
     a.journalOut.push({ ...CC(6, 'executor'), idx: 15 }, { ...out, idx: 16 });
-    a.trace.splice(17, 0, T.issue(15));
+    a.trace.splice(17, 0, T.ri(15, 9));
     a.end.at += 1;
   })],
   // Closing writes output without cancelling the interrupted fiber's call.
   S15: [CLOSING, edit(CLOSING, (h) => {
     const a = h.attempts[0];
-    a.journalOut = J(S(), N(0, ok(0)), C('call', 'c1'), N(2, { invocationId: 'k1' }),
-      O('success'));
+    a.journalOut = J(S(), N(0, ok(0)), C('call', 'c1'),
+      N(2, { invocationId: 'k1' }), O('success'));
     a.trace.pop();
     a.end.at -= 1;
     h.children[0].cancelled = false;
   })],
+};
+
+// The runs' records by how an attempt ends.
+const CASES_RUNS = {
   // Output is written before the retained run's result is journaled.
   S16a: [RETAINED, edit(RETAINED, (h) => {
     const a = h.attempts[0];
-    a.journalOut = a.journalOut.slice(0, 7).concat([{ ...O('success'), idx: 7 }]);
+    a.journalOut = [...a.journalOut.slice(0, 7), { ...O('success'), idx: 7 }];
     a.trace = a.trace.slice(0, 16);
     a.end.at = 15;
   })],
@@ -876,13 +916,18 @@ const CASES = {
   S16b: [FREEZE, edit(FREEZE, (h) => {
     const a = h.attempts[0];
     a.journalOut = CRASH_J1.slice(0, 4);
-    a.trace.push(T.consume(3), T.turn('journal'));
+    a.trace.push(T.consume(3), T.turn('journal', 3));
     a.end.at = 7;
   })],
   // A closure executing when the attempt suspends.
-  S16c: [SUSP, hist(RUN.program, [att({ journalOut: J(S(), N(0, ok(0)), C('run', 'r1')),
-    trace: [...first(), T.issue(2)], effects: [eff('r1', null)],
+  S16c: [SUSP, hist(RUN.program, [att({
+    journalOut: J(S(), N(0, ok(0)), C('run', 'r1')),
+    trace: [...first(), T.fi(2, 'first')], effects: [eff('r1', null)],
     end: { kind: 'suspended', at: 4 } })])],
+};
+
+// Cuts, kills, retained runs and aborts.
+const CASES_CUTS = {
   // The run lost at the Ended cut is not executed again.
   S16d: [ENDED, edit(ENDED, (h) => { h.attempts[1].effects = []; })],
   // The run lost at the crash is not executed again.
@@ -894,20 +939,26 @@ const CASES = {
   })],
   // The retained run's result reaches the fiber that lost the race.
   S17: [RETAINED, edit(RETAINED, (h) => {
-    h.attempts[0].trace.push(T.deliver('r1', ok('late')));
+    h.attempts[0].trace.push(T.deliver('r1', ok('late'), 'local'));
     h.attempts[0].end.at += 1;
   })],
-  // A run that maps the abort to an error of its own is journaled as an abort.
+  // A run that maps the abort to an error of its own is journaled as an
+  // abort.
   S18: [DEADLINE, edit(DEADLINE, (h) => {
     h.program.fibers[0].body[0].behaviour = 'mapAbort';
     h.attempts[0].effects = [eff('r1', 'retryable')];
   })],
-  // The deadline abort precedes the consumption of the deadline's completion.
+};
+
+// Deadlines, the gate, outcomes, cuts, closing and warnings.
+const CASES_ENDS = {
+  // The deadline abort precedes the consumption of the deadline's
+  // completion.
   S19: [DEADLINE, edit(DEADLINE, (h) => {
     const t = h.attempts[0].trace;
     [t[6], t[7]] = [t[7], t[6]];
   })],
-  // On replay the closure is entered although the journal holds its deadline.
+  // On replay the closure is entered though the journal holds its deadline.
   S20: [REABORT, edit(REABORT, (h) => {
     h.attempts[1].effects = [eff('r1', 'aborted', { attempt: 1 })];
   })],
@@ -922,6 +973,10 @@ const CASES = {
     a.trace = a.trace.filter((e) => e.t !== 'abort');
     a.effects = [eff('r1', null)];
   })],
+};
+
+// Closing and the warnings.
+const CASES_CLOSING = {
   // Closing writes output without interrupting the live forked fiber.
   S23: [CLOSING, edit(CLOSING, (h) => {
     const a = h.attempts[0];
@@ -941,8 +996,22 @@ const CASES = {
   })],
 };
 
+const CASES = { ...CASES_REPLAY, ...CASES_CLOCK, ...CASES_ORDER,
+  ...CASES_FINALIZERS, ...CASES_EXECUTOR, ...CASES_RUNS, ...CASES_CUTS,
+  ...CASES_ENDS, ...CASES_CLOSING };
+
 // Extra counterexamples beyond one per predicate.
-const EXTRA = [
+// extra10:S7, the counterexample for a journal turn whose cause is wrong.
+// It used to name no cause at all, a turn without its required entryIdx,
+// which no longer decodes (review mxuuxod1-uk8nkt F9). It now names entry
+// 1, the first turn's sample result: consumed before it, but no cause.
+const NO_CAUSE_TURN = edit(RUN, (h) => {
+  h.attempts[0].trace[6] = T.turn('journal', 1);
+});
+
+// Two named parts, each within the house limits (review mxuzcp70-rd6nzt
+// F6); EXTRA joins them in their old order.
+const EXTRA_FIRST = [
   // A journal turn applies two samples.
   ['S8.P8', edit(RUN, (h) => {
     const t = h.attempts[0].trace;
@@ -950,7 +1019,9 @@ const EXTRA = [
     h.attempts[0].end.at += 1;
   })],
   // A call issued after the cancel signal was consumed stays a plain call.
-  ['S13', edit(CANCEL, (h) => { h.attempts[0].journalOut[6].cmd.c = 'call'; })],
+  ['S13', edit(CANCEL, (h) => {
+    h.attempts[0].journalOut[6].cmd = { c: 'call', op: 'c1' };
+  })],
   // The closure is entered with its signal already aborted.
   ['S20', edit(DEADLINE, (h) => {
     h.attempts[0].effects = [eff('r1', 'aborted', { abortedAtEntry: true })];
@@ -959,12 +1030,15 @@ const EXTRA = [
   ['S21', edit(FREEZE, (h) => { h.attempts.pop(); })],
   // A crashed attempt keeps producing events.
   ['S22', edit(CRASH, (h) => { h.attempts[0].end.at = 3; })],
+];
+
+const EXTRA_SECOND = [
   // The executor cancels a call that had already completed.
   ['S15', edit(CALL409, (h) => {
     const a = h.attempts[0];
     a.journalOut.splice(7, 0, { ...CC(2, 'executor'), idx: 7 });
     a.journalOut[8].idx = 8;
-    a.trace.push(T.issue(7));
+    a.trace.push(T.ii(7, 3));
     // de-20: the cancel lies inside the attempt, which S15 now requires.
     a.end.at += 1;
   })],
@@ -975,15 +1049,20 @@ const EXTRA = [
     t.splice(14, 0, T.consume(5));
   })],
   // A retryable closure failure ends in output.
-  ['S16b', edit(RUN, (h) => { h.attempts[0].effects = [eff('r1', 'retryable')]; })],
+  ['S16b', edit(RUN, (h) => {
+    h.attempts[0].effects = [eff('r1', 'retryable')];
+  })],
 ];
+
+const EXTRA = [...EXTRA_FIRST, ...EXTRA_SECOND];
 
 // Counterexamples for the revised format.
 EXTRA.push(
   // The dropped loser's result gets a turn and a sample.
   ['S12', edit(DROP, (h) => {
     const a = h.attempts[0];
-    a.journalOut = J(...a.journalOut.slice(0, 8), S(), N(8, ok(0)), O('success'));
+    a.journalOut = J(...a.journalOut.slice(0, 8), S(), N(8, ok(0)),
+      O('success'));
     a.trace.splice(15, 0, ...jturn(6, 8, 9, 0));
     a.end.at = a.trace.length - 1;
   })],
@@ -991,12 +1070,12 @@ EXTRA.push(
   ['S7', edit(TWO_RUNS, (h) => {
     const t = h.attempts[0].trace;
     t[7] = T.turn('journal', 5);
-    t[12] = T.deliver('r2', ok('b'));
+    t[12] = T.deliver('r2', ok('b'), 5);
     t[13] = T.turn('journal', 4);
-    t[17] = T.deliver('r1', ok('a'));
+    t[17] = T.deliver('r1', ok('a'), 4);
   })],
   // A journal turn that names no cause.
-  ['S7', edit(RUN, (h) => { h.attempts[0].trace[6] = T.turn('journal'); })],
+  ['S7', NO_CAUSE_TURN],
   // A closure refused while its signal is live: not a held closure.
   ['S20', edit(HELD, (h) => {
     h.attempts[0].effects = [eff('r1', null, { entered: false })];
@@ -1189,8 +1268,9 @@ const LATE_DEADLINE = hist(
     journalOut: J(S(), N(0, ok(0)), C('run', 'r1'),
       C('sleep', 'deadline', { ms: 2 }), N(2, ok('v')), N(3, ok()), S(),
       N(6, ok(2)), O('success')),
-    trace: [...first(), T.issue(2), T.issue(3), T.consume(4), T.consume(5),
-      ...jturn(4, 6, 7, 2), T.deliver('r1', ok('v')), T.exit('success')],
+    trace: [...first(), T.fi(2, 'first'), T.di(3, 2), T.consume(4),
+      T.consume(5), ...jturn(4, 6, 7, 2), T.deliver('r1', ok('v'), 4),
+      T.exit('success')],
     effects: [eff('r1', 'ok')],
   })], 'success');
 
@@ -2477,6 +2557,195 @@ const END_KIND_UNKNOWN = edit(CALL409, (h) => {
   h.attempts[0].end.kind = 'unlisted';
 });
 
+// ------------------------------- de-21: gate review mxmez3pn-u0kuph
+
+// F1: TWO_RACES with a violation of a kind the format does not list, and
+// with a race statement's required `ops` deleted. H0 decodes the history
+// before any rule reads a field, so neither is judged by a later rule.
+const KIND_UNLISTED = insertAt(TWO_RACES, 24, [T.violation('impossible')],
+  0);
+const RACE_NO_OPS = edit(TWO_RACES, (h) => {
+  delete h.program.fibers[0].body[4].ops;
+});
+
+// F2: a root with no region holds b and d at K1, a and c having been
+// delivered while it awaits e. K1 interrupts it at `await e`: it releases
+// e (interrupt), and must release b and d with cause interrupt or exit in
+// the same turn's work (H4). The negative releases b with cause race. The
+// companions: the right releases, and a kill in K1's work before them,
+// which excuses them (Terms, "Obligations inside a turn").
+const F2_PROGRAM = prog([{ s: 'sleep', op: 'a', ms: 0 },
+  { s: 'sleep', op: 'b', ms: 3 }, { s: 'sleep', op: 'c', ms: 0 },
+  { s: 'sleep', op: 'd', ms: 3 }, { s: 'sleep', op: 'e', ms: 1 },
+  { s: 'await', op: 'e' }, { s: 'race', ops: ['a', 'b'] },
+  { s: 'race', ops: ['c', 'd'] }, ret]);
+const F2_E = [S(), N(0, ok(0)), sleepOf('a', 0), sleepOf('b', 2),
+  sleepOf('c', 0), sleepOf('d', 2), sleepOf('e'), N(2, ok()), S(),
+  N(8, ok(0)), N(4, ok()), S(), N(11, ok(0)), X(), S(), N(14, ok(0))];
+const F2_HEAD = [...first(), T.fi(2, 'first'), T.fi(3, 'first'),
+  T.fi(4, 'first'), T.fi(5, 'first'), T.fi(6, 'first'), T.consume(7),
+  ...jturn(7, 8, 9, 0), T.deliver('a', ok(), 7), T.consume(10),
+  ...jturn(10, 11, 12, 0), T.deliver('c', ok(), 10), T.consume(13),
+  ...jturn(13, 14, 15, 0), T.interrupt('f0', 'cancel', 13),
+  T.release('e', 'interrupt', 13)];
+const f2Output = (releases) => hist(F2_PROGRAM, [one({
+  journalOut: J(...F2_E, O('cancelled')),
+  trace: [...F2_HEAD, ...releases, T.exit('cancelled'), LOCAL()] })],
+'cancelled');
+const RACE_AFTER_CANCEL = f2Output([T.interrupt('f0', 'race', 13),
+  T.release('b', 'race', 13), T.release('d', 'exit', 13)]);
+const EXIT_AFTER_CANCEL = f2Output([T.release('b', 'exit', 13),
+  T.release('d', 'exit', 13)]);
+const KILLED_IN_K1 = hist(F2_PROGRAM, [one({ journalOut: J(...F2_E),
+  trace: F2_HEAD }, 'killed')]);
+
+// F3: TWO_RACES with the interrupt paired with b's release moved before
+// a's delivery. c's earlier delivery won the other race, and a's
+// delivery comes before b's release, but the release pairs with an
+// interrupt at which no race naming b had been won (H5).
+const swapAt = (k) => (t) => t.splice(k, 2, t[k + 1], t[k]);
+const INTERRUPT_BEFORE_WINNER = edit(TWO_RACES, (h) => {
+  const t = h.attempts[0].trace;
+  swapAt(t.findIndex((e) => e.t === 'deliver' && e.op === 'a'))(t);
+});
+
+// F4: S13_30363 with the id entry 9, which owed and got the attach,
+// consumed a second time with its genuine content. It owes nothing new.
+const CONSUMED_AGAIN = variantA(A_E, [...A_TAIL, T.consume(9)]);
+
+// ------------------------------- de-21: review mxuuxod1-uk8nkt
+
+// F2: ISSUE55_B-S15 with attempt 1's consume of entry 9, c1's genuine
+// first id, moved to the front of the trace, before c1 is issued. The
+// consume still records the id (Terms, "Recorded"), so c1's exit release
+// owes the executor's cancel, which the attempt issues. H accepts it.
+const ID_BEFORE_CALL = edit(ISSUE55['ISSUE55_B-S15'], (h) => {
+  const t = h.attempts[1].trace;
+  t.unshift(...t.splice(24, 1));
+});
+
+// F4: CALL409 with attempt 0's journalIn deleted, its end deleted, or null
+// inserted as its second trace event. The H monitor decodes each stream
+// item before the frame reads it, so each fails H0, as in the predicate.
+const NO_JOURNAL_IN = edit(CALL409, (h) => { delete h.attempts[0].journalIn; });
+const NO_END = edit(CALL409, (h) => { delete h.attempts[0].end; });
+const NULL_EVENT = edit(CALL409, (h) => {
+  h.attempts[0].trace.splice(1, 0, null);
+});
+
+// HISTORY.md, "Journal entries": entries are numbered in journal order, so
+// entry k has idx k; EXIT_CALL's Output entry numbered 1. A consume carries
+// the entry it names ("Trace events"); EXIT_CALL's consume of entry 3
+// carrying an entry numbered 2.
+const JOURNAL_MISNUMBERED = edit(EXIT_CALL, (h) => {
+  h.attempts[0].journalOut[5].idx = 1;
+});
+// "OpName ... unique per program text (see H0)": CUT_BEFORE_SAMPLE with its
+// finalizer's call named as the sleep of its body.
+const DUPLICATE_OP = edit(CUT_BEFORE_SAMPLE, (h) => {
+  h.program.fibers[0].body[0].finalizer[0].op = 's1';
+});
+const CONSUME_IDX_DIFFERS = edit(EXIT_CALL, (h) => {
+  h.attempts[0].trace[7].entry = { e: 'notif', idx: 2, of: 2,
+    value: { invocationId: 'k1' } };
+});
+
+// F5: KILLED with a freeze carrying a `pos` field appended to its last
+// attempt's trace. The format lists no `pos` on an event, so H0 rejects
+// it; the frame's own position must not hide it from the decode.
+const lastTrace = (h) => h.attempts.at(-1).trace;
+const POS_ON_EVENT = edit(KILLED, (h) => {
+  lastTrace(h).push({ t: 'freeze', pos: 99 });
+});
+const posPath = `attempts.${KILLED.attempts.length - 1}.trace.${
+  lastTrace(KILLED).length}.pos`;
+
+// F6: CALL409 with its `attempts` deleted. H0 reports the missing field,
+// and the predicate reads nothing of it first. A stream cannot carry a
+// history without attempts, so only the predicate is tested on it.
+const NO_ATTEMPTS = edit(CALL409, (h) => { delete h.attempts; });
+
+// Known gaps (de-20). P8: RACE_SLEEP cut (crashed) at s1's race release,
+// then an issue of s1's next link that never reached the journal.
+const POST_CUT_LINK = edit(RACE_SLEEP, (h) => {
+  const a = h.attempts[0];
+  a.journalOut = a.journalOut.slice(0, 7);
+  a.trace = [...a.trace.slice(0, 14),
+    { ...T.li(7, 3), cmd: { c: 'sleep', op: 's1', ms: 2 } }];
+  a.end = { kind: 'crashed', at: 13 };
+  h.outcome = null;
+});
+
+// S6: a blocked violation after the race consumed c1's second id but not
+// the journal's first, so c1's id is still pending (Terms, "Recorded").
+const BLOCKED_SECOND_ID = hist(EXIT_CALL.program, [one({
+  journalOut: J(...SECOND_ID_E),
+  trace: [...first(), T.fi(2, 'first'), T.consume(4),
+    T.violation('blocked')] }, 'suspended')], null, [callChild(2)]);
+
+// S23: CLOSING with a second id of c1 in the journal, and only that one
+// consumed before Output: the journal's first id was never consumed.
+const CLOSING_SECOND_ID = hist(CLOSING_PROGRAM(true), [one({
+  journalOut: J(S(), N(0, ok(0)), callOf('c1'), N(2, { invocationId: 'k1' }),
+    N(2, { invocationId: 'k1b' }), CC(2, 'executor'), O('success')),
+  trace: [...first(), T.fi(2, 'first', 'f1'), T.exit('success'), LOCAL(),
+    T.interrupt('f1', 'closing', 'local'),
+    T.release('c1', 'interrupt', 'local', 'f1'), T.consume(4),
+    T.ii(5, 4)] })], 'success', CLOSING_CHILD);
+
+// ------------------------------- de-21: review mxuzcp70-rd6nzt
+
+// F1: histories with several faults at once. H0 names the first in the
+// stream's order (the program, each attempt, then the rest of the root),
+// and H reads no field of a part that has not decoded. Each is judged by
+// the predicate alone: a stream cannot carry a history without attempts,
+// or a field on its root.
+const MANY_FAULTS = [
+  ['NO_ATTEMPTS_ROOT_EXTRA', edit(EXIT_CALL, (h) => {
+    delete h.attempts;
+    h.extra = true;
+  }), 'attempts'],
+  ['ATTEMPTS_NOT_ARRAY', edit(EXIT_CALL, (h) => {
+    h.attempts = { length: 1 };
+    h.extra = true;
+  }), 'attempts'],
+  ['NULL_EVENT_ROOT_EXTRA', edit(EXIT_CALL, (h) => {
+    h.attempts[0].trace[1] = null;
+    h.extra = true;
+  }), 'attempts.0.trace.1'],
+  ['ROOT_EXTRA', edit(EXIT_CALL, (h) => { h.extra = true; }), 'extra'],
+  ['NULL_HISTORY', null, 'its root'],
+];
+
+// The review's mutants, built as agreement.test.mjs builds them, end.at
+// unchanged. A move (F3, F4) takes event `from` of attempt 0 out and puts
+// it back at `to` of what is left.
+const moved = (h, from, to) => edit(h, (c) => {
+  const t = c.attempts[0].trace;
+  t.splice(to, 0, ...t.splice(from, 1));
+});
+// F5: EXIT_CALL with an exit release of an operation the program does not
+// declare, inserted at trace index 4. It decodes (an OpName need not be
+// declared), so every statement must give it a verdict without throwing
+// (task ruling 4, R6).
+const UNDECLARED_RELEASE = edit(EXIT_CALL, (c) => {
+  c.attempts[0].trace.splice(4, 0, { t: 'release', fiber: 'f0',
+    op: 'undeclared', cause: 'exit', turn: 'first' });
+});
+// [name, history, check, the predicate's message or null for accept]
+const REVIEW_5 = [
+  ['DEADLINE_RESULT_FIRST', moved(DEADLINE, 8, 0), 'S4',
+    "race consumed a deadline completion after its run's result"],
+  ['EXIT_CALL_CANCEL_LATE', moved(EXIT_CALL, 4, 8), 'S15', null],
+  ['CLOSING_RELEASES_LATE', moved(CLOSING_RELEASES, 4, 12), 'S15', null],
+  ['UNDECLARED_RELEASE', UNDECLARED_RELEASE, null, null],
+  // The rename mutation's first find: the sample's enter renamed. The
+  // enter still names the sample's command, so the sample passed the gate.
+  ['SAMPLE_ENTER_RENAMED', edit(SAMPLE_KILLED_OK, (c) => {
+    c.attempts[0].trace[3].op = 'undeclared';
+  }), 'S20', null],
+];
+
 // ----------------------------------- ruling 2: the first draft's wording
 
 // Must-pass histories of Appendix A's tables that a first draft rejected,
@@ -2641,14 +2910,22 @@ const H_VALID = { S13_30363, S13_30363_TERMINAL, S13_FINALIZER_SEND,
   REFUSED_AT_CLOSING, REFUSED_IN_LATCHING_TURN, RACE_KEEPS_CALL,
   EXIT_BEFORE_K1, CLOSING_RELEASES, REGION_FINALIZER, EARLIER_WINNER,
   TWO_RACES, FREEZE_BEFORE_CANCEL, FROZEN_ID_REPLAY, VIOLATION_CLOSING,
-  CALL409_LATCHED, EXIT_K1_OVERFLOW, SLEEPS_CONSTRUCTOR,
-  DAEMON_COMP_UNFINISHED };
+  CALL409_LATCHED, EXIT_K1_OVERFLOW, DAEMON_COMP_UNFINISHED };
 Object.assign(VALID, H_VALID);
 
 const ALL_IDS = predicates.map((p) => p.id);
 // Must pass the predicates named (rulings 14 and 19).
 const NAMED_PASS = [['GENUINE_MISMATCH', GENUINE_MISMATCH, ['H']],
-  ['POST_CUT_DELIVERY', POST_CUT_DELIVERY, ['H']],
+  // de-21: S7 judges only the events within the cut, as H does.
+  ['POST_CUT_DELIVERY', POST_CUT_DELIVERY, ['H', 'S7']],
+  // de-21, F4, and F2's companions.
+  ['CONSUMED_AGAIN', CONSUMED_AGAIN, ['H']],
+  // Review mxuuxod1-uk8nkt F2: an id consumed before its call is issued.
+  ['ID_BEFORE_CALL', ID_BEFORE_CALL, ['H']],
+  ['EXIT_AFTER_CANCEL', EXIT_AFTER_CANCEL, ['H']],
+  ['KILLED_IN_K1', KILLED_IN_K1, ['H']],
+  // de-21: the unjournaled issue after the cut continues nothing.
+  ['POST_CUT_LINK', POST_CUT_LINK, ['S8.P8']],
   ['LIVE_AFTER_K1', LIVE_AFTER_K1,
     ALL_IDS.filter((id) => !['S21', 'S23'].includes(id))],
   ['DUP_ID_ONLY', DUP_ID_ONLY, ['H']],
@@ -2666,16 +2943,9 @@ const KNOWN = [['LIVE_AFTER_K1', LIVE_AFTER_K1, 'S21',
 ['LIVE_AFTER_K1', LIVE_AFTER_K1, 'S23',
   'exit after a cancellation reported the wrong outcome']];
 
-// The messages the must-fail cases expect, by invariant and statement.
-const H0 = {
-  name: 'H0: program operation name outside the format',
-  fiber: 'H0: event names a fiber the program does not declare',
-  event: 'H0: event type outside the format',
-  issue: 'H0: issue cause outside the format',
-  interrupt: 'H0: interrupt cause outside the format',
-  release: 'H0: release cause outside the format',
-  end: 'H0: end kind outside the format',
-};
+// The messages the must-fail cases expect, by invariant and statement. H0
+// names the path of the first field that fails to decode (de-21).
+const H0 = (path) => `H0: history does not decode at ${path}`;
 const H1 = {
   place: 'H1: event outside the work of the turn it names',
   handler: "H1: handler event outside every turn's work",
@@ -2722,6 +2992,8 @@ const H5 = {
   closing: 'H5: closing interrupt closing may not make',
   closingMissing: 'H5: fiber holding an operation not interrupted at closing',
   racePair: 'H5: race interrupts and releases do not pair',
+  raceLoser: 'H5: race release names no loser of a race won before its'
+    + ' interrupt',
   timeout: 'H5: timeout interrupt',
 };
 const H6 = {
@@ -2809,9 +3081,10 @@ const FAIL_62 = [
   ['OTHER_FIBER_RELEASES', OTHER_FIBER_RELEASES, 'S14d', LOST_MSG, ['lost']],
   ['OTHER_FIBER_RELEASES_C1', OTHER_FIBER_RELEASES_C1, 'S14d', LOST_MSG,
     ['lost']],
-  // f1's race release names c1, so f1 also keeps s4 into closing (H5).
+  // f1's race release names c1, so f1 also keeps s4 into closing (H5),
+  // and the release names no loser of the race f1 won (de-21, F3).
   ['OTHER_FIBER_RELEASES_C1', OTHER_FIBER_RELEASES_C1, 'H', H4.holder,
-    ['H4.holder', 'H4.race', 'H5.closing']],
+    ['H4.holder', 'H4.race', 'H5.closing', 'H5.race']],
 ];
 
 // #62, continued: the cuts, the region and the daemon's compensation.
@@ -2887,13 +3160,6 @@ const FAIL_APPENDIX_A_2 = [
 
 // Ruling 13's controls.
 const FAIL_CONTROLS = [
-  ['NO_ISSUE_CAUSE', NO_ISSUE_CAUSE, 'H', H2.field, ['fields', 'H2.by']],
-  ['NO_DELIVER_TURN', NO_DELIVER_TURN, 'H', H1.field,
-    ['fields', 'H1.place']],
-  ['NO_INTERRUPT_TURN', NO_INTERRUPT_TURN, 'H', H1.field,
-    ['fields', 'H1.place']],
-  ['NO_RELEASE_TURN', NO_RELEASE_TURN, 'H', H1.field,
-    ['fields', 'H1.place']],
   ['SAMPLE_OF_OTHER_TURN', SAMPLE_OF_OTHER_TURN, 'H', H1.owner,
     ['H1.sampleOwner']],
   ['TWO_LOCAL_TURNS', TWO_LOCAL_TURNS, 'H', H1.local, ['H1.local']],
@@ -2948,39 +3214,91 @@ const FAIL_REVIEW_3 = [
 ];
 
 // Review mxmdzhik-nccv3m. F1: a cancel on an id that is not the journal's
-// first. F2 to F4, and the controls after them: H0 (R30). An undeclared
-// fiber interrupted at closing also breaks H5's closing rule in the
-// predicate (SINGLE_RULE), which the monitor need not repeat on input
-// that does not decode.
+// first.
 const FAIL_REVIEW_4 = [
   ['SECOND_ID_CANCEL', SECOND_ID_CANCEL, 'H', H3.unowed, ['H3.extra']],
   ['SECOND_ID_CANCEL', SECOND_ID_CANCEL, 'S15',
     'executor cancelled a call of a fiber it did not interrupt', ['extra']],
-  ['RELEASE_CAUSE_UNKNOWN', RELEASE_CAUSE_UNKNOWN, 'H', H0.release,
-    ['H0']],
-  ['INTERRUPT_CAUSE_UNKNOWN', INTERRUPT_CAUSE_UNKNOWN, 'H', H0.interrupt,
-    ['H0']],
-  ['SLEEPS_PROTO', SLEEPS_PROTO, 'H', H0.name, ['H0']],
-  ['CLOSING_UNDECLARED', CLOSING_UNDECLARED, 'H', H0.fiber,
-    ['H0', 'H5.closing']],
-  // An unlisted cause also fits no command (H2.by), and the cancel it
-  // labels then meets no obligation (H3): SINGLE_RULE.
-  ['ISSUE_CAUSE_UNKNOWN', ISSUE_CAUSE_UNKNOWN, 'H', H0.issue,
-    ['H0', 'H2.by', 'H3']],
-  ['EVENT_TYPE_UNKNOWN', EVENT_TYPE_UNKNOWN, 'H', H0.event, ['H0']],
-  ['END_KIND_UNKNOWN', END_KIND_UNKNOWN, 'H', H0.end, ['H0']],
 ];
 
-/** The must-fail histories that fail H0: only H judges them (R30). */
-export const SHAPE_CASES = FAIL_REVIEW_4.filter(([, , id, msg]) =>
-  id === 'H' && msg.startsWith('H0')).map(([name]) => name);
+// de-21: the histories that do not decode (H0, ruling 3). Later rules
+// take only decoded input, so removing the decoder is no control here
+// (ruling 2): each case's control restores the faulty code in a scratch
+// copy instead, and has no rules to remove (null). The missing-field
+// controls of ruling 13 and review mxmdzhik-nccv3m's F2 to F4 now expect
+// H0's message, with the path that failed.
+// Review mxw08leq-tyoks6 F1: ISSUE55_A-S13 with attempt 1's journalIn
+// entry 2 (the run r1) renamed "sample", so journalIn is no prefix of
+// journalOut (HISTORY.md, "Attempt"). The journals of a fixture may share
+// their arrays, so the entry is replaced in a new list.
+const renamedIn = (x) => (x.idx === 2
+  ? { ...x, cmd: { ...x.cmd, op: 'sample' } } : x);
+const JOURNAL_IN_NOT_PREFIX = edit(ISSUE55['ISSUE55_A-S13'], (c) => {
+  c.attempts[1].journalIn = c.attempts[1].journalIn.map(renamedIn);
+});
+const FAIL_DECODE_FIELDS = [
+  ['NO_ISSUE_CAUSE', NO_ISSUE_CAUSE, 'H', H0('attempts.1.trace.5.cause')],
+  ['NO_DELIVER_TURN', NO_DELIVER_TURN, 'H', H0('attempts.1.trace.22.turn')],
+  ['NO_INTERRUPT_TURN', NO_INTERRUPT_TURN, 'H',
+    H0('attempts.1.trace.23.turn')],
+  ['NO_RELEASE_TURN', NO_RELEASE_TURN, 'H', H0('attempts.1.trace.24.turn')],
+  ['RELEASE_CAUSE_UNKNOWN', RELEASE_CAUSE_UNKNOWN, 'H',
+    H0('attempts.0.trace.5.cause')],
+  ['INTERRUPT_CAUSE_UNKNOWN', INTERRUPT_CAUSE_UNKNOWN, 'H',
+    H0('attempts.0.trace.12.cause')],
+  ['SLEEPS_PROTO', SLEEPS_PROTO, 'H', H0('program.fibers.0.body.0.op')],
+  ['CLOSING_UNDECLARED', CLOSING_UNDECLARED, 'H',
+    H0('attempts.0.trace.15.fiber')],
+  ['ISSUE_CAUSE_UNKNOWN', ISSUE_CAUSE_UNKNOWN, 'H',
+    H0('attempts.0.trace.8.cause')],
+  ['EVENT_TYPE_UNKNOWN', EVENT_TYPE_UNKNOWN, 'H', H0('attempts.0.trace.12')],
+  ['END_KIND_UNKNOWN', END_KIND_UNKNOWN, 'H', H0('attempts.0.end.kind')],
+];
+const FAIL_DECODE_DE21 = [
+  // de-21: the gate review's F1, and an OpName an object inherits.
+  ['KIND_UNLISTED', KIND_UNLISTED, 'H', H0('attempts.0.trace.24.kind')],
+  ['RACE_NO_OPS', RACE_NO_OPS, 'H', H0('program.fibers.0.body.4.ops')],
+  ['SLEEPS_CONSTRUCTOR', SLEEPS_CONSTRUCTOR, 'H',
+    H0('program.fibers.0.body.0.op')],
+  // de-21, review mxuuxod1-uk8nkt F4 and F5: the H monitor decodes each
+  // item before its frame reads it, and sees each event as it was given.
+  ['NO_JOURNAL_IN', NO_JOURNAL_IN, 'H', H0('attempts.0.journalIn')],
+  ['NO_END', NO_END, 'H', H0('attempts.0.end')],
+  ['NULL_EVENT', NULL_EVENT, 'H', H0('attempts.0.trace.1')],
+  ['POS_ON_EVENT', POS_ON_EVENT, 'H', H0(posPath)],
+  // Review mxv0g2vn-axsiar, found by R17's wider mutations: entries are
+  // numbered in journal order, and a consume carries the entry it names.
+  ['JOURNAL_MISNUMBERED', JOURNAL_MISNUMBERED, 'H',
+    H0('attempts.0.journalOut')],
+  ['CONSUME_IDX_DIFFERS', CONSUME_IDX_DIFFERS, 'H',
+    H0('attempts.0.trace.7')],
+  ['DUPLICATE_OP', DUPLICATE_OP, 'H', H0('program')],
+  ['JOURNAL_IN_NOT_PREFIX', JOURNAL_IN_NOT_PREFIX, 'H',
+    H0('attempts.1.journalIn.2')],
+];
+const FAIL_DECODE = [...FAIL_DECODE_FIELDS, ...FAIL_DECODE_DE21]
+  .map((row) => [...row, null]);
+
+// de-21: the gate review's F2 and F3, and the known gaps whose fix makes
+// a predicate reject.
+const FAIL_DE21 = [
+  ['RACE_AFTER_CANCEL', RACE_AFTER_CANCEL, 'H', H4.sameTurn,
+    ['H4.sameTurn']],
+  ['INTERRUPT_BEFORE_WINNER', INTERRUPT_BEFORE_WINNER, 'H', H5.raceLoser,
+    ['H5.race']],
+  ['BLOCKED_SECOND_ID', BLOCKED_SECOND_ID, 'S6',
+    'blocked-handler violation while something is pending', null],
+  ['CLOSING_SECOND_ID', CLOSING_SECOND_ID, 'S23',
+    'output before a closing cancel was issued', null],
+];
 
 // Must fail: [name, history, check, message, rules whose removal lets the
-// check accept it], every group above in order. The rules are H's
-// (hrule.mjs) or a statement's parts.
+// check accept it, or null where none can], every group above in order.
+// The rules are H's (hrule.mjs) or a statement's parts.
 const MUST_FAIL = [...FAIL_61_S13, ...FAIL_61_H, ...FAIL_62, ...FAIL_62_CUTS,
   ...FAIL_APPENDIX_A, ...FAIL_APPENDIX_A_2, ...FAIL_CONTROLS,
-  ...FAIL_MOVED_AND_REVIEW, ...FAIL_REVIEW_3, ...FAIL_REVIEW_4];
+  ...FAIL_MOVED_AND_REVIEW, ...FAIL_REVIEW_3, ...FAIL_REVIEW_4,
+  ...FAIL_DECODE, ...FAIL_DE21];
 
 // Where a must-fail case breaks more than one rule, removing all but one
 // leaves that one rejecting it, with its own message: [name, history,
@@ -2992,9 +3310,6 @@ const SINGLE_RULE = [
   ['FORGED_CANCEL', FORGED_CANCEL, ['H5.cancel'], H1.consume],
   ['FORGED_ENTRY', FORGED_ENTRY, ['H1.consume'], H6.entry],
   ['FORGED_ENTRY', FORGED_ENTRY, ['H6.deliver'], H1.consume],
-  ['CLOSING_UNDECLARED', CLOSING_UNDECLARED, ['H0'], H5.closing],
-  ['ISSUE_CAUSE_UNKNOWN', ISSUE_CAUSE_UNKNOWN, ['H0'], H2.by],
-  ['ISSUE_CAUSE_UNKNOWN', ISSUE_CAUSE_UNKNOWN, ['H0', 'H2.by'], H3.unowed],
   ['CANCEL_CAUSE_FIBER', CANCEL_CAUSE_FIBER, ['H2.stmt', 'H3.extra'], H2.by],
   ['CANCEL_CAUSE_FIBER', CANCEL_CAUSE_FIBER, ['H2.by', 'H3.extra'], H2.stmt],
   ['CANCEL_CAUSE_FIBER', CANCEL_CAUSE_FIBER, ['H2.by', 'H2.stmt'],
@@ -3040,15 +3355,123 @@ const fillIssue = (e, entry) => {
 const fillConsume = (e, entry) => {
   if (e.entry === undefined && entry) e.entry = entry;
 };
+// A history that does not decode (no attempts, a null event) is left as it
+// is where it lacks what the filling reads, so that H0, not this helper,
+// judges it (review mxuuxod1-uk8nkt F4 and F6).
 const fillContents = (find) => (e) => {
+  if (e === null || typeof e !== 'object') return;
   if (e.t === 'issue') fillIssue(e, find(e.cmdIdx));
   if (e.t === 'consume') fillConsume(e, find(e.entryIdx));
 };
-const withContents = (h) => edit(h, (c) => c.attempts.forEach((a, k) => {
+const fillAttempt = (c) => (a, k) => {
   const find = (idx) => [a, ...c.attempts.slice(k + 1)]
-    .map((x) => x.journalOut.find((e) => e.idx === idx)).find(Boolean);
-  a.trace.forEach(fillContents(find));
-}));
+    .map((x) => x.journalOut?.find((e) => e.idx === idx)).find(Boolean);
+  a.trace?.forEach(fillContents(find));
+};
+const withContents = (h) => edit(h, (c) => {
+  if (Array.isArray(c.attempts)) c.attempts.forEach(fillAttempt(c));
+});
+
+// Review mxv0g2vn-axsiar's mutants of the seed corpus, built from the
+// seeds as agreement.test.mjs builds them (with contents, end.at kept).
+// `field` sets one field of event `pos` of attempt `a`; `under` names the
+// object below the event that holds it, if any.
+const seedOf = (h) => withContents(h);
+const setField = (h, a, pos, key, v, under = null) =>
+  edit(seedOf(h), (c) => {
+    const e = c.attempts[a].trace[pos];
+    (under ? e[under] : e)[key] = v;
+  });
+const movedSeed = (h, from, to) => edit(seedOf(h), (c) => {
+  const t = c.attempts[0].trace;
+  t.splice(to, 0, ...t.splice(from, 1));
+});
+const B_S15 = ISSUE55['ISSUE55_B-S15'];
+const C_S13 = ISSUE55['ISSUE55_C-S13'];
+// F3: RETAINED's consume of entry 7 moved to the trace's start. F4: the
+// call that ISSUE55_B-S15's attempt 1 issues renamed. F5: an issue's
+// cmdIdx changed to another index of the journal. F6: EXIT_CALL's
+// executor cancel recorded at the journal index of the call itself.
+const REVIEW_6_HISTORIES = {
+  RETAINED_CONSUME_FIRST: movedSeed(RETAINED, 18, 0),
+  B_S15_CALL_RENAMED: setField(B_S15, 1, 10, 'op', 'zz9', 'cmd'),
+  C_S13_DEADLINE_IDX: setField(C_S13, 0, 9, 'cmdIdx', 3),
+  C_S13_ISSUE_IDX: setField(C_S13, 1, 6, 'cmdIdx', 3),
+  EXIT_CALL_CANCEL_IDX: setField(EXIT_CALL, 0, 8, 'cmdIdx', 0),
+};
+// Seed `h` with journal command `idx`'s op renamed `op` in every journal
+// that holds it, as the persisted journal is one list.
+const journalOp = (h, idx, op) => edit(seedOf(h), (c) => c.attempts
+  .flatMap((a) => [...a.journalIn, ...a.journalOut])
+  .filter((x) => x.idx === idx && x.e === 'cmd')
+  .forEach((x) => { x.cmd.op = op; }));
+// The mutants R17's wider mutations found, at 20 and 150 runs.
+const R17_FOUND = {
+  // A release, and a delivery, of an op named "sample", which the clock
+  // sample's command issued first.
+  RELEASE_NAMED_SAMPLE: setField(CUT_KILLED, 1, 12, 'op', 'sample'),
+  DELIVER_NAMED_SAMPLE: setField(DAEMON_COMP_UNFINISHED, 0, 19, 'op',
+    'sample'),
+  // R17's long run: CHAIN with trace event 15 moved two places later,
+  // after its last delivery.
+  CHAIN_EVENT_LATE: movedSeed(CHAIN, 15, 17),
+  // R17's long run: attempt 1's consume of cancel entry 7 copied to the
+  // start of attempt 0, whose journal has no entry 7.
+  C_S13_CANCEL_COPIED: edit(seedOf(C_S13), (c) => {
+    c.attempts[0].trace.unshift({ t: 'consume', entryIdx: 7,
+      entry: { e: 'cancel', idx: 7 } });
+  }),
+  // R17's long run: the journal's command 2 (the run r1) renamed "sample".
+  B_S15_JOURNAL_SAMPLE: journalOp(B_S15, 2, 'sample'),
+  // R17's fixed run: ISSUE55_C-S15's journal command 3 (the run r1) named
+  // as the call c1.
+  C_S15_JOURNAL_OP: journalOp(ISSUE55['ISSUE55_C-S15'], 3, 'c1'),
+  // ISSUE55_C-S15's attempt 1 cut at 9, before its executor cancel.
+  C_S15_CUT_9: edit(seedOf(ISSUE55['ISSUE55_C-S15']), (c) => {
+    c.attempts[1].end.at = 9;
+  }),
+};
+// Review mxv3tajo-lzwp5b. F1: TWO_RACES with an issue's cmdIdx changed to
+// the index of another sleep, which stays the sleep its first issue named.
+// F3: S17's bad case with its consume of entry 7 moved to the trace's
+// start; the S17 monitor at 795d27d judged the entry from the trace.
+const REVIEW_7 = {
+  TWO_RACES_IDX_5_2: setField(TWO_RACES, 0, 5, 'cmdIdx', 2),
+  TWO_RACES_IDX_7_2: setField(TWO_RACES, 0, 7, 'cmdIdx', 2),
+  TWO_RACES_IDX_7_4: setField(TWO_RACES, 0, 7, 'cmdIdx', 4),
+  S17_CONSUME_FIRST: movedSeed(CASES.S17[1], 18, 0),
+};
+const R6 = { ...REVIEW_6_HISTORIES, ...R17_FOUND, ...REVIEW_7 };
+// [name, history, check, the predicate's message or null for accept]
+const REVIEW_6 = [
+  ['RETAINED_CONSUME_FIRST', R6.RETAINED_CONSUME_FIRST, 'S25',
+    'warning names a settled run'],
+  ['RETAINED_CONSUME_FIRST', R6.RETAINED_CONSUME_FIRST, 'S26',
+    'warning names a settled run'],
+  ['B_S15_CALL_RENAMED', R6.B_S15_CALL_RENAMED, 'S15', null],
+  ['C_S13_DEADLINE_IDX', R6.C_S13_DEADLINE_IDX, 'H',
+    'H2: deadline sleep does not fit its run'],
+  ['C_S13_ISSUE_IDX', R6.C_S13_ISSUE_IDX, 'H', null],
+  ['EXIT_CALL_CANCEL_IDX', R6.EXIT_CALL_CANCEL_IDX, 'S11',
+    'command issued after closing latched'],
+  ['EXIT_CALL_CANCEL_IDX', R6.EXIT_CALL_CANCEL_IDX, 'S23',
+    'command issued after closing latched'],
+  ['RELEASE_NAMED_SAMPLE', R6.RELEASE_NAMED_SAMPLE, 'H',
+    'H4: release of an operation the fiber does not hold'],
+  ['DELIVER_NAMED_SAMPLE', R6.DELIVER_NAMED_SAMPLE, 'H',
+    "H6: delivery does not match its turn's entry"],
+  ['C_S15_CUT_9', R6.C_S15_CUT_9, 'S15', null],
+  ['C_S15_JOURNAL_OP', R6.C_S15_JOURNAL_OP, 'S4', null],
+  ['CHAIN_EVENT_LATE', R6.CHAIN_EVENT_LATE, 'S8.P5',
+    'L above true time + E + leads'],
+  ['C_S13_CANCEL_COPIED', R6.C_S13_CANCEL_COPIED, 'S14b', null],
+  ['B_S15_JOURNAL_SAMPLE', R6.B_S15_JOURNAL_SAMPLE, 'H',
+    'H1: journal turn caused by an entry that is no cause'],
+  ['TWO_RACES_IDX_5_2', R6.TWO_RACES_IDX_5_2, 'H', null],
+  ['TWO_RACES_IDX_7_2', R6.TWO_RACES_IDX_7_2, 'H', null],
+  ['TWO_RACES_IDX_7_4', R6.TWO_RACES_IDX_7_4, 'H', null],
+  ['S17_CONSUME_FIRST', R6.S17_CONSUME_FIRST, 'S17', null],
+];
 
 // An extra case's name, ending with its must-fail name if it has one.
 const extraName = ([id, bad], k) => {
@@ -3067,8 +3490,24 @@ export const HISTORIES_RAW = [
     pairs.flat().map((h, k) => [`pair:${id}:${k}`, h])),
   ['LATE_CANCEL', LATE_CANCEL],
   ...NAMED_PASS.map(([name, h]) => [`named:${name}`, h]),
+  ...REVIEW_5.map(([name, h]) => [`review5:${name}`, h]),
+  ...Object.entries(R6).map(([name, h]) => [`review6:${name}`, h]),
 ];
 export const HISTORIES = HISTORIES_RAW.map(([name, h]) =>
+  [name, withContents(h)]);
+/**
+ * The valid seed corpus for agreement.test.mjs (ruling 4): every history
+ * that all predicates must accept, with its contents, apart from
+ * HISTORIES, which holds the negative cases too.
+ */
+export const SEEDS = Object.entries(VALID).map(([name, h]) =>
+  [name, withContents(h)]);
+/**
+ * Histories whose operations are named after properties of
+ * Object.prototype, for ruling 6's lookup test of the monitors' tables.
+ */
+export const LOOKUP_CASES = [['SLEEPS_CONSTRUCTOR', SLEEPS_CONSTRUCTOR],
+  ['SLEEPS_PROTO', SLEEPS_PROTO]].map(([name, h]) =>
   [name, withContents(h)]);
 /** Each history whose rejection must give a named message, as
  * [name, history with contents, predicate id, message, rules]. */
@@ -3099,8 +3538,13 @@ const reporter = () => {
 
 const predById = new Map(predicates.map((p) => [p.id, p]));
 const checkOf = (id) => predById.get(id).check;
+// Every check reads a history with the contents the format requires on
+// `issue` and `consume` (de-21: H0 decodes them), filled in from the
+// journals as the model records them; a fixture that sets its own keeps it.
 const runCheck = (check, h) => {
-  try { return { result: check(h) }; } catch (error) { return { error }; }
+  try { return { result: check(withContents(h)) }; } catch (error) {
+    return { error };
+  }
 };
 // The detail shown with a verdict: the error, else `show` of the result.
 const shown = (r, show) => (r.error ? `: ${r.error.stack ?? r.error}`
@@ -3122,10 +3566,9 @@ const expectMessage = (R, check, h, msg, label) => {
     shown(r, (x) => `: got ${x?.msg}`));
 };
 
-// Every valid history, as written and with issue and consume contents,
-// through every predicate.
-const validRuns = () => Object.entries(VALID).flatMap(([name, h]) =>
-  [[name, h], [`${name}+contents`, withContents(h)]])
+// Every valid history, with issue and consume contents, through every
+// predicate.
+const validRuns = () => Object.entries(VALID)
   .flatMap(([name, h]) => predicates.map((p) => [name, h, p]));
 const validStep = (R) => {
   const before = R.failures();
@@ -3159,6 +3602,7 @@ const caseStep = (R) => {
 // Gate integrity (rulings 2 and 13): with the rules a must-fail case
 // relies on removed, the check that rejected it accepts it.
 const removalStep = (R) => MUST_FAIL.forEach(([name, h, id, , rules]) => {
+  if (rules === null) return;
   const without = predicatesModule.withoutRules?.(id, rules);
   const label = `${id} without ${rules.join(', ')} accepts ${name}`;
   if (!without) { R.report(false, label, ': no withoutRules'); return; }
@@ -3223,15 +3667,64 @@ const boundaryStep = (R) => {
     R.report(missing.length === 0, `boundaries ${name}`,
       missing.length ? `: missing ${missing}` : '');
   });
-  R.report(predicates.every((p) => p.check(LATE_CANCEL) === null),
+  const lateCancel = withContents(LATE_CANCEL);
+  R.report(predicates.every((p) => p.check(lateCancel) === null),
     'a cancel after the root exit is absorbed');
 };
+
+// Review mxuuxod1-uk8nkt F6: H judges a history without attempts by H0,
+// without reading the missing field.
+const noAttemptsStep = (R) => {
+  expectMessage(R, checkOf('H'), NO_ATTEMPTS, H0('attempts'),
+    'H rejects NO_ATTEMPTS with');
+  // F9: extra10:S7 decodes, so it is in the statements' domain, and S7
+  // still rejects it.
+  const r = runCheck(checkOf('H'), NO_CAUSE_TURN);
+  R.report(!r.error && !r.result?.msg?.startsWith('H0'),
+    'extra10:S7 (NO_CAUSE_TURN) decodes', shown(r, asMsg));
+  expectReject(R, checkOf('S7'), NO_CAUSE_TURN, 'S7 rejects NO_CAUSE_TURN');
+};
+
+// Review mxuzcp70-rd6nzt F1: H gives H0's message, never throws, on a
+// history with several faults. A history that is not even an object is
+// checked as it is: the filling of contents would read it.
+const verdictOf = (check, h) => {
+  try { return { result: check(h) }; } catch (error) { return { error }; }
+};
+const manyFaultsStep = (R) => MANY_FAULTS.forEach(([name, h, path]) => {
+  const r = verdictOf(checkOf('H'), h === null ? h : withContents(h));
+  R.report(!r.error && r.result?.msg === H0(path),
+    `H rejects ${name} with "${H0(path)}"`, shown(r, asMsg));
+});
+
+// F3 to F5: the predicate's verdict on each of the review's mutants, and
+// every predicate gives one without throwing.
+const pinnedVerdict = (R, name, h, id, msg) => {
+  if (id === null) return;
+  const r = runCheck(checkOf(id), h);
+  R.report(!r.error && (r.result?.msg ?? null) === msg,
+    `${id} on ${name}: ${msg ?? 'accepts'}`, shown(r, asMsg));
+};
+const review5Step = (R) => REVIEW_5.forEach(([name, h, id, msg]) => {
+  pinnedVerdict(R, name, h, id, msg);
+  const threw = predicates.filter((p) => runCheck(p.check, h).error);
+  R.report(threw.length === 0, `every predicate judges ${name}`,
+    `: ${threw.map((p) => p.id).join(', ')} threw`);
+});
+
+// Review mxv0g2vn-axsiar F3 to F6: the predicate's verdict on each mutant;
+// monitors.test.mjs and agreement.test.mjs hold the monitors to it.
+const review6Step = (R) => REVIEW_6.forEach(([name, h, id, msg]) =>
+  pinnedVerdict(R, name, h, id, msg));
 
 const main = () => {
   const R = reporter();
   [validStep, caseStep, removalStep, singleRuleStep, namedStep, draftStep,
-    pairStep, boundaryStep].forEach((step) => step(R));
+    pairStep, boundaryStep, noAttemptsStep, manyFaultsStep, review5Step,
+    review6Step].forEach((step) => step(R));
   R.print();
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+const isMain = process.argv[1]
+  && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) main();

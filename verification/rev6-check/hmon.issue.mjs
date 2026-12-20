@@ -81,6 +81,7 @@ const byDeadline = (C) => {
   if (!fitsRun(C, run)) C.bad('H2.deadline', M.deadline, e.pos);
   h.dlDone = add(h.dlDone, run);
   h.dlOwed = drop(h.dlOwed, run);
+  C.issued(`dl:${run}`);
 };
 
 // The next link continues the sleep: after its latest link, for the same
@@ -108,6 +109,7 @@ const byLink = (C) => {
   else if (!continues(C)) bad('H2.link', M.link, e.pos);
   h.linkPrevs = add(h.linkPrevs, prev);
   if (t?.linkPrev === prev) h.t = { ...t, linkPrev: null };
+  C.issued(`ln:${prev}`);
 };
 
 const isOwedKind = (e) => e.cmd?.c === 'attach'
@@ -134,23 +136,25 @@ const owedIssue = (C, matchedId) => {
     when: 'out' });
 };
 
-// A sleep link, and its sum so far; a link before the last is early.
-const recordSleep = (C, cmd) => {
+// A sleep link and its sum; a link before the last is early. Only an
+// index's first issue names its command there (mxv3tajo-lzwp5b F1).
+const recordSleep = (C, cmd, first) => {
   const { h, e, P } = C;
   const sum = (own(h.sleepSum, cmd.op) ?? 0) + cmd.ms;
   h.sleepSum = put(h.sleepSum, cmd.op, sum);
   h.lastSleep = put(h.lastSleep, cmd.op, { idx: e.cmdIdx, fiber: e.fiber });
-  if (sum < (own(P.ops, cmd.op)?.ms ?? 0)) {
+  if (first && sum < (own(P.ops, cmd.op)?.ms ?? 0)) {
     h.linkEarly = add(h.linkEarly, e.cmdIdx);
   }
 };
 
-// A run whose statement declares a deadline owes its deadline sleep.
-const recordRun = (C, cmd) => {
+// A run whose statement declares a deadline owes its deadline sleep, which
+// fits the first command issued at the run's index (F5, `record`).
+const recordRun = (C, cmd, first) => {
   const { h, e } = C;
   const deadline = own(C.P.ops, cmd.op)?.deadline;
   if (deadline === undefined) return;
-  h.runs = put(h.runs, e.cmdIdx, deadline);
+  if (first) h.runs = put(h.runs, e.cmdIdx, deadline);
   h.dlOwed = add(h.dlOwed, e.cmdIdx);
 };
 
@@ -160,14 +164,27 @@ const recordCall = (C, cmd) => {
   if (!['call', 'send'].includes(cmd.c) || has(h.calls, e.cmdIdx)) return;
   h.calls = put(h.calls, e.cmdIdx, { op: cmd.op, c: cmd.c,
     key: cmd.key ?? null, comp: cmd.c === 'send' && h.k1Started });
+  // A call whose result was consumed before it was issued has completed
+  // (Terms, "Completed").
+  if (cmd.c === 'call' && h.resultsOf.includes(e.cmdIdx)) {
+    h.completed = add(h.completed, e.cmdIdx);
+  }
 };
 
-// An attach, with its send; an executor cancel; and the ops now held.
+// An attach, with its send, which has completed if the attach's result was
+// consumed before the attach was issued.
+const recordAttach = (C, cmd) => {
+  const { h, e } = C;
+  const send = Object.keys(h.calls).find((i) => h.calls[i].key === cmd.target);
+  if (send === undefined) return;
+  h.attachOf = put(h.attachOf, e.cmdIdx, +send);
+  if (h.resultsOf.includes(e.cmdIdx)) h.completed = add(h.completed, +send);
+};
+
+// An attach; an executor cancel; and the ops now held.
 const recordOthers = (C, cmd) => {
-  const { h, e, P } = C;
-  const send = cmd.c === 'attach' ? Object.keys(h.calls)
-    .find((i) => h.calls[i].key === cmd.target) : undefined;
-  if (send !== undefined) h.attachOf = put(h.attachOf, e.cmdIdx, +send);
+  const { h, P } = C;
+  if (cmd.c === 'attach') recordAttach(C, cmd);
   if (cmd.c === 'cancelCall' && cmd.by === 'executor') {
     h.cancelled = add(h.cancelled, cmd.target);
   }
@@ -186,13 +203,18 @@ const resolveUse = (C, op) => {
   h.early = put(h.early, op, 'resolved');
 };
 
+// An index's command is its first issue's, as H's other half reads it.
 const record = (C) => {
   const { h, e } = C;
-  const cmd = e.cmd ?? {};
-  h.cmds = put(h.cmds, e.cmdIdx, { c: cmd.c ?? null, op: cmd.op ?? null,
-    key: cmd.key ?? null });
-  if (cmd.c === 'sleep' && !isDeadline(cmd)) recordSleep(C, cmd);
-  if (cmd.c === 'run') recordRun(C, cmd);
+  const cmd = e.cmd;
+  const first = !has(h.cmds, e.cmdIdx);
+  if (first) {
+    h.cmds = put(h.cmds, e.cmdIdx, { c: cmd.c, op: cmd.op ?? null,
+      key: cmd.key ?? null });
+  }
+  if (cmd.op !== undefined) h.named = add(h.named, cmd.op);
+  if (cmd.c === 'sleep' && !isDeadline(cmd)) recordSleep(C, cmd, first);
+  if (cmd.c === 'run') recordRun(C, cmd, first);
   recordCall(C, cmd);
   recordOthers(C, cmd);
   resolveUse(C, cmd.op);

@@ -38,59 +38,78 @@ const byValue = (x, y) => (x < y ? -1 : Number(x > y));
 const addTo = (list, v) =>
   (list.includes(v) ? list : [...list, v].sort(byValue));
 
-// ------------------------------------------------------------ program
+// Tables keyed by an operation name stay plain objects (ruling 6): they are
+// read only through own-property lookups, so a name an object inherits
+// (`constructor`) is never taken for an entry, and written as own keys, so
+// `__proto__` is an entry and not the object's prototype.
+const has = (table, k) => Object.hasOwn(table, k);
+const setAt = (table, k, v) => Object.defineProperty(table, k,
+  { value: v, writable: true, enumerable: true, configurable: true });
+// Sets entry `k` only if the table has none.
+const setFirst = (table, k, v) => {
+  if (!has(table, k)) setAt(table, k, v);
+};
 
-// The op names and forked fibers a statement and its bodies mention.
-const stmtNames = (st) => {
-  const inner = [...(st.body ?? []), ...(st.finalizer ?? [])]
-    .map(stmtNames);
-  const here = [...(st.op !== undefined ? [st.op] : []),
-    ...(st.s === 'race' ? st.ops : [])];
-  return { names: [...here, ...inner.flatMap((x) => x.names)],
-    forks: [...(st.s === 'fork' ? [st.fiber] : []),
-      ...inner.flatMap((x) => x.forks)] };
-};
-// Every op name and forked fiber the program text mentions, sorted.
-const textNames = (program) => {
-  const all = program.fibers.flatMap((f) => f.body).map(stmtNames);
-  const sorted = (xs) => [...new Set(xs)].sort(byValue);
-  return { names: sorted(all.flatMap((x) => x.names)),
-    forks: sorted(all.flatMap((x) => x.forks)) };
-};
+// ------------------------------------------------------------ program
 
 // { root, daemon: { fiber: bool },
 //   ops: { op: { fiber, s, ms, deadline, prot } },
 //   fib: { fiber: { region, races: [[a, b]], free: [op] } } }
 // `free` lists the ops of awaits and races outside every region and
-// finalizer; `region` says whether the body has one at all (H4). `names`
-// and `forks` list, sorted, every op name and forked fiber the text
-// mentions, for H0 (R30). The tables are built with Object.fromEntries,
-// so any name, `__proto__` included, becomes an own entry (review F3).
+// finalizer; `region` says whether the body has one at all (H4). The
+// tables are built with Object.fromEntries, so any name, `__proto__`
+// included, becomes an own entry (review F3). Each statement is visited
+// as [statement, prot], prot saying whether a region or finalizer is
+// around it.
+
+const STARTS = new Set(['run', 'sleep', 'call']);
+const REGIONS = new Set(['uninterruptible', 'ensuring']);
+
+// An operation's entry: its fiber and kind, and a sleep's ms or a run's
+// deadline where the statement has one.
+const opEntry = (fiber, st, prot) => [st.op,
+  def({ fiber, s: st.s, prot, ms: st.ms, deadline: st.deadline })];
+
+// The operations an await or a race names, if no region is around it.
+const freeOps = (st, prot) => {
+  if (prot) return [];
+  if (st.s === 'await') return [st.op];
+  return st.s === 'race' ? st.ops : [];
+};
+
+// The statements a region holds: an uninterruptible body and an ensuring
+// finalizer are protected; an ensuring body keeps what is around it.
+const guarded = (x) => [x, true];
+const regionStmts = (st, prot) => {
+  const keeps = (x) => [x, prot];
+  if (st.s === 'uninterruptible') return st.body.map(guarded);
+  return st.s === 'ensuring'
+    ? [...st.body.map(keeps), ...st.finalizer.map(guarded)] : [];
+};
+
+// Records one statement of `fiber`, then the statements it holds.
+const visitStmt = (out, fiber) => ([st, prot]) => {
+  const f = out.fib[fiber];
+  if (STARTS.has(st.s)) out.ops.push(opEntry(fiber, st, prot));
+  f.free.push(...freeOps(st, prot));
+  if (st.s === 'race') f.races.push(st.ops);
+  if (REGIONS.has(st.s)) f.region = true;
+  regionStmts(st, prot).forEach(visitStmt(out, fiber));
+};
+
+const emptyFiber = (f) => [f.id, { region: false, races: [], free: [] }];
+const unguarded = (st) => [st, false];
+const daemonFlag = (f) => [f.id, !!f.daemon];
+
 const indexProgram = (program) => {
-  const ops = [];
-  const fib = Object.fromEntries(program.fibers.map((f) =>
-    [f.id, { region: false, races: [], free: [] }]));
-  const visit = (fiber, prot) => (st) => {
-    if (['run', 'sleep', 'call'].includes(st.s)) {
-      ops.push([st.op, { fiber, s: st.s, prot,
-        ...(st.ms !== undefined ? { ms: st.ms } : {}),
-        ...(st.deadline !== undefined ? { deadline: st.deadline } : {}) }]);
-    }
-    if (st.s === 'await' && !prot) fib[fiber].free.push(st.op);
-    if (st.s === 'race') fib[fiber].races.push(st.ops);
-    if (st.s === 'race' && !prot) fib[fiber].free.push(...st.ops);
-    const region = ['uninterruptible', 'ensuring'].includes(st.s);
-    if (region) fib[fiber].region = true;
-    if (st.s === 'uninterruptible') st.body.forEach(visit(fiber, true));
-    if (st.s === 'ensuring') {
-      st.body.forEach(visit(fiber, prot));
-      st.finalizer.forEach(visit(fiber, true));
-    }
-  };
-  program.fibers.forEach((f) => f.body.forEach(visit(f.id, false)));
+  const out = { ops: [],
+    fib: Object.fromEntries(program.fibers.map(emptyFiber)) };
+  const visitFiber = (f) => f.body.map(unguarded)
+    .forEach(visitStmt(out, f.id));
+  program.fibers.forEach(visitFiber);
   return { root: program.fibers[0]?.id ?? 'f0',
-    daemon: Object.fromEntries(program.fibers.map((f) => [f.id, !!f.daemon])),
-    ops: Object.fromEntries(ops), fib, ...textNames(program) };
+    daemon: Object.fromEntries(program.fibers.map(daemonFlag)),
+    ops: Object.fromEntries(out.ops), fib: out.fib };
 };
 
 // --------------------------------------------------------- the frame
@@ -169,14 +188,15 @@ const outputIdx = (journal) => journal.find((e) => e.e === 'output')?.idx ?? Inf
 //   level, keep own keys such as "__proto__" that JSON.parse can give a
 //   delivered value; the old deep copy assigned with out[k] = and dropped
 //   them. (copyTo assigns only x's own top-level keys, the claims' names.)
-// Copies v to the given depth and shares what lies deeper.
+// Copies v to the given depth and shares what lies deeper. Every level is
+// built as own keys (de-21: a deeper table may be keyed by `__proto__`).
 const copyTo = (v, depth) => {
   if (depth === 0 || v === null || typeof v !== 'object') return v;
-  if (Array.isArray(v)) return depth === 1 ? v.slice() : v.map((x) => copyTo(x, depth - 1));
+  const below = (x) => copyTo(x, depth - 1);
+  if (Array.isArray(v)) return depth === 1 ? v.slice() : v.map(below);
   if (depth === 1) return { ...v };
-  const out = {};
-  for (const k of Object.keys(v)) out[k] = copyTo(v[k], depth - 1);
-  return out;
+  const entryBelow = ([k, x]) => [k, below(x)];
+  return Object.fromEntries(Object.entries(v).map(entryBelow));
 };
 
 // A field written in place is listed as "name" (its own entries are set or
@@ -218,52 +238,85 @@ const stepEvent = (claim, M0, item) => {
   if (a.seg) noteTurn(a.seg, e);
   if (claim.event) claim.event(a, e, M0.P, M0.x);
   const verdict = a.hit && !claim.deferHits ? tag(a.hit, a.n) : null;
-  return { P: M0.P, a, x: M0.x, verdict };
+  return { ...M0, a, verdict };
 };
 
+// The boundary items, each writing only the copy M it is given.
+const startStep = (claim, M, item) => {
+  M.a = { ...baseAttempt(item), ...(claim.fresh ? claim.fresh(item) : {}) };
+  if (claim.start) claim.start(M.a, item, M.P, M.x);
+};
+
+// The attempt's verdict: a failure already hit, else one held on the cut
+// that lies within it, else the claim's end hook; none if the claim voids
+// the attempt.
+const attemptVerdict = (claim, M, item) => {
+  const a = M.a;
+  if (claim.voids && claim.voids(a)) return null;
+  const held = a.pend && a.pend.pos <= a.cut ? a.pend.f : null;
+  return a.hit ?? held ?? (claim.end ? claim.end(a, item, M.P, M.x) : null);
+};
+
+const endStep = (claim, M, item) => {
+  const a = M.a;
+  a.cut = item.end.at;
+  a.endKind = item.end.kind;
+  // The last turn ends where the trace ends, as the predicates' last
+  // segment does; a cut at or past it leaves that turn complete.
+  if (a.seg && claim.turnEnd) claim.turnEnd(a, a.seg, M.P, M.x, a.pos);
+  const f = attemptVerdict(claim, M, item);
+  if (f) M.verdict = tag(f, a.n);
+  M.a = null;
+};
+
+// The stream ends here (HISTORY.md, "The event stream"); H0 rejects any
+// item after it (review mxv0g2vn-axsiar F2).
+const finalStep = (claim, M, item) => {
+  M.ended = true;
+  if (claim.final) M.verdict = claim.final(M.x, item, M.P) ?? null;
+};
+
+const programStep = (claim, M, item) => {
+  M.P = indexProgram(item.program);
+};
+
+const BOUNDARY = { program: programStep, attemptStart: startStep,
+  attemptEnd: endStep, invocationEnd: finalStep };
+
+// Only end hooks write x, at most two levels deep (see above). Sharing x
+// (invocationEnd and the rest) and copyTo's spread (attemptEnd) keep own
+// keys such as "__proto__", which the old out[k] = copy dropped, so stream
+// values stay faithful.
 const stepBoundary = (claim, M0, item) => {
-  // Only end hooks write x, at most two levels deep (see above). Sharing x
-  // (invocationEnd and the rest) and copyTo's spread (attemptEnd) keep own
-  // keys such as "__proto__", which the old out[k] = copy dropped, so
-  // stream values stay faithful.
   const x = item.s === 'attemptEnd' ? copyTo(M0.x, 2) : M0.x;
-  const M = { P: M0.P, a: M0.a && { ...M0.a }, x, verdict: null };
-  if (item.s === 'program') M.P = indexProgram(item.program);
-  if (item.s === 'attemptStart') {
-    M.a = { ...baseAttempt(item), ...(claim.fresh ? claim.fresh(item) : {}) };
-    if (claim.start) claim.start(M.a, item, M.P, M.x);
-  }
-  if (item.s === 'attemptEnd') {
-    const a = M.a;
-    a.cut = item.end.at;
-    a.endKind = item.end.kind;
-    if (a.seg && claim.turnEnd) claim.turnEnd(a, a.seg, M.P, M.x, Infinity);
-    const voided = claim.voids ? claim.voids(a) : false;
-    const f = voided ? null : a.hit ?? (a.pend && a.pend.pos <= a.cut ? a.pend.f : null)
-      ?? (claim.end ? claim.end(a, item, M.P, M.x) : null);
-    if (f) M.verdict = tag(f, a.n);
-    M.a = null;
-  }
-  if (item.s === 'invocationEnd' && claim.final) {
-    M.verdict = claim.final(M.x, item, M.P) ?? null;
-  }
+  const M = { ...M0, a: M0.a && { ...M0.a }, x, verdict: null };
+  own(BOUNDARY, item.s)?.(claim, M, item);
   return M;
 };
 
 // Wraps a claim into a monitor. A claim is { x0(), fresh(item),
 // start(a, item, P, x), event(a, e, P, x), turnEnd(a, seg, P, x, nextPos),
-// end(a, item, P, x), final(x, item, P) }; every part is optional and may
-// write only the copies it is given: a, and x in end hooks only, at most
-// two levels deep. `end` sees a.cut.
+// end(a, item, P, x), final(x, item, P), decode(M, item) }; every part is
+// optional and may write only the copies it is given: a, and x in end
+// hooks only, at most two levels deep. `end` sees a.cut. `decode` (H0)
+// judges each stream item as it was given, before the frame reads any of
+// it, and only reads M; a failure there is the verdict (review
+// mxuuxod1-uk8nkt F4, F5).
+const parsedMut = ([t, f]) => [t, parseFields(f)];
 const monitor = (id, claim0) => {
-  const mut0 = Object.fromEntries(Object.entries(claim0.mut ?? {}).map(([t, f]) => [t, parseFields(f)]));
+  const mut0 = Object.fromEntries(Object.entries(claim0.mut ?? {})
+    .map(parsedMut));
   const claim = { ...claim0, mut0 };
   return {
   id,
-  init: () => ({ P: null, a: null, x: claim.x0 ? claim.x0() : {}, verdict: null }),
+  init: () => ({ P: null, a: null, x: claim.x0 ? claim.x0() : {},
+    verdict: null, ended: false }),
   step: (M0, item) => {
     if (M0.verdict) return M0;
-    return item.s === 'event' ? stepEvent(claim, M0, item) : stepBoundary(claim, M0, item);
+    const bad = claim.decode ? claim.decode(M0, item) : null;
+    if (bad) return { ...M0, verdict: bad };
+    return item.s === 'event' ? stepEvent(claim, M0, item)
+      : stepBoundary(claim, M0, item);
   },
   verdict: (M) => M.verdict,
   };
@@ -328,31 +381,45 @@ const observedForm = (e) => {
 };
 
 const projectionClaim = (keep, compare) => ({
-  mut: { consume: ['inputs'], ...Object.fromEntries([...OBSERVABLE].map((t) => [t, ['kept']])) },
+  mut: { consume: ['inputs'],
+    ...Object.fromEntries([...OBSERVABLE].map((t) => [t, ['kept']])) },
   x0: () => ({ past: [] }),
   fresh: () => ({ inputs: [], kept: [] }),
+  // An input is the consumed entry as journalOut holds it (R15; de-21: the
+  // trace's copy may differ), so only its index is kept until the end.
   event: (a, e) => {
-    if (e.t === 'consume') a.inputs.push({ pos: e.pos, entry: e.entry ?? { missing: e.entryIdx } });
+    if (e.t === 'consume') a.inputs.push({ pos: e.pos, idx: e.entryIdx });
     if (OBSERVABLE.has(e.t)) {
       const k = keep(e);
-      if (k !== undefined) a.kept.push({ pos: e.pos, seen: a.inputs.length, k });
+      const seen = a.inputs.length;
+      if (k !== undefined) a.kept.push({ pos: e.pos, seen, k });
     }
   },
   end: (a, item, P, x) => {
-    const limit = Math.min(a.cut + 1, a.freeze ?? Infinity);
-    const inputs = a.inputs.filter((i) => i.pos < limit).map((i) => i.entry);
-    const kept = a.kept.filter((o) => o.pos < limit).map((o) => ({ seen: o.seen, k: o.k }));
-    const cmds = {};
-    kept.filter((o) => o.k?.t === 'issue').forEach((o) => {
-      const c = journalCmd(item.journalOut, o.k.cmdIdx);
-      if (c) cmds[o.k.cmdIdx] = c;
-    });
-    const mine = { n: a.n, inputs, kept, cmds };
+    const mine = projectionOf(a, item.journalOut);
     const f = x.past.map((p) => compare(p, mine)).find(Boolean) ?? null;
     x.past.push(mine);
     return f;
   },
 });
+
+// The attempt's projection up to its cut or freeze: its inputs as
+// journalOut holds them, what the claim kept, and the journaled command
+// of each issue kept.
+const projectionOf = (a, journal) => {
+  const limit = Math.min(a.cut + 1, a.freeze ?? Infinity);
+  const entryOf = (i) => journal.findLast((e) => e.idx === i.idx)
+    ?? { missing: i.idx };
+  const before = (o) => o.pos < limit;
+  const kept = a.kept.filter(before).map((o) => ({ seen: o.seen, k: o.k }));
+  const cmds = {};
+  const noteCmd = (o) => {
+    const c = journalCmd(journal, o.k.cmdIdx);
+    if (c) cmds[o.k.cmdIdx] = c;
+  };
+  kept.filter((o) => o.k?.t === 'issue').forEach(noteCmd);
+  return { n: a.n, inputs: a.inputs.filter(before).map(entryOf), kept, cmds };
+};
 
 // How far two attempts must agree: k inputs in common; diverged when both
 // went on to a different input.
@@ -413,29 +480,50 @@ const S2 = {
   mut: { issue: ['iss'] },
   x0: () => ({ firsts: [] }),
   fresh: () => ({ iss: [] }),
-  event: (a, e) => { if (e.t === 'issue') a.iss.push({ pos: e.pos, idx: e.cmdIdx, fiber: e.fiber }); },
+  event: (a, e) => {
+    if (e.t === 'issue') {
+      a.iss.push({ pos: e.pos, idx: e.cmdIdx, fiber: e.fiber });
+    }
+  },
   end: (a, item, P, x) => {
     const out = item.journalOut;
-    if (item.end.detail === 'mismatch') return fail('replay issued a command different from the journal\'s');
-    const byIdx = Object.fromEntries(out.map((e) => [e.idx, e]));
-    const ownedOk = a.iss.find((i) => {
-      const c = byIdx[i.idx]?.e === 'cmd' ? byIdx[i.idx].cmd : null;
-      const owner = P.ops[c?.op]?.fiber;
-      return c && ['run', 'sleep', 'call', 'send'].includes(c.c) && owner && i.fiber !== owner;
-    });
+    if (item.end.detail === 'mismatch') {
+      return fail('replay issued a command different from the journal\'s');
+    }
+    const byIdx = Object.fromEntries(out.map(byIndex));
+    const bad = a.iss.find(unowned(P, byIdx));
     const f = prefixOk(a, out) ?? orderOk(a, out, byIdx)
-      ?? (ownedOk ? fail('command issued by a fiber that does not own it', ownedOk) : null)
+      ?? (bad ? fail('command issued by a fiber that does not own it', bad)
+        : null)
       ?? issuerStable(a, x, byIdx);
-    const first = {};
-    a.iss.forEach((i) => {
-      if (!(i.idx in first)) {
-        first[i.idx] = { fiber: i.fiber, cmd: byIdx[i.idx]?.e === 'cmd' ? byIdx[i.idx].cmd : null };
-      }
-    });
-    x.firsts.push(first);
+    x.firsts.push(firstIssuers(a, byIdx));
     return f;
   },
   start: (a, item) => { a.journalIn = item.journalIn; },
+};
+
+const byIndex = (e) => [e.idx, e];
+const cmdIn = (byIdx, idx) =>
+  (byIdx[idx]?.e === 'cmd' ? byIdx[idx].cmd : null);
+const OWNED = new Set(['run', 'sleep', 'call', 'send']);
+
+// An issue by a fiber that does not own the command's operation.
+const unowned = (P, byIdx) => (i) => {
+  const c = cmdIn(byIdx, i.idx);
+  const owner = own(P.ops, c?.op)?.fiber;
+  return !!c && OWNED.has(c.c) && !!owner && i.fiber !== owner;
+};
+
+// Each journal index's first issuer and command in the attempt.
+const firstIssuers = (a, byIdx) => {
+  const first = {};
+  const note = (i) => {
+    if (!has(first, i.idx)) {
+      first[i.idx] = { fiber: i.fiber, cmd: cmdIn(byIdx, i.idx) };
+    }
+  };
+  a.iss.forEach(note);
+  return first;
 };
 
 const prefixOk = (a, out) => {
@@ -471,108 +559,126 @@ const issuerStable = (a, x, byIdx) => {
 
 // =====================================================================
 // S4: one race; only its members consumed, none skipped; one delivery a turn.
-// Kept: the consumed entries' indices with their positions and kinds, the
-// positions of each command's issue, each operation's first delivery and
-// release, the executor's cancels, deadline pairing, and the open turn's
-// delivery count. Skips are judged at attemptEnd, the first moment the
-// stream shows entries the race never consumed.
+// Kept: the consumed entries' indices with their positions, the position
+// of each command's first issue, each operation's first delivery and
+// release, and the open turn's delivery count. Which command each index
+// holds, and so which consumed entry is a result, an id or a deadline's
+// completion, which run each deadline sleep belongs to, and which issue is
+// an executor cancel, is journalOut's to say, as the predicate reads them
+// (review mxv0g2vn-axsiar, R17: a journal command may differ from the
+// trace's copy); so non-members and skips are judged at attemptEnd (R15
+// allows the positions, judged against journalOut and the cut).
 
-const deadlinePairing = (a, e, P) => {
-  // A deadline sleep pairs with the latest earlier unpaired run that declares
-  // a deadline, else with the next such run issued.
-  if (e.t !== 'issue' || !e.cmd) return;
-  const isDeadlineRun = e.cmd.c === 'run' && P.ops[e.cmd.op]?.deadline !== undefined;
-  if (e.cmd.c === 'sleep' && e.cmd.op === 'deadline') {
-    const run = a.freeRuns.filter((r) => r.idx < e.cmdIdx).at(-1);
-    if (run) {
-      a.freeRuns = a.freeRuns.filter((r) => r !== run);
-      a.deadlineOf[e.cmdIdx] = run.op;
-    } else a.waitingDeadlines.push(e.cmdIdx);
-  }
-  if (isDeadlineRun && !a.pairedRuns.includes(e.cmd.op)) {
-    a.pairedRuns.push(e.cmd.op);
-    const d = a.waitingDeadlines.shift();
-    if (d !== undefined) a.deadlineOf[d] = e.cmd.op;
-    else a.freeRuns.push({ idx: e.cmdIdx, op: e.cmd.op });
+const firstPos = (map, key) => (has(map, key) ? map[key] : Infinity);
+
+const deliverS4 = (a, e) => {
+  setFirst(a.delAt, e.op, e.pos);
+  if (!(e.pos < closing(a) && a.seg)) return;
+  a.segDels += 1;
+  if (a.segDels > 1) {
+    hit(a, fail('two results delivered in one turn', { pos: e.pos }));
   }
 };
-const pairingState = () => ({ freeRuns: [], waitingDeadlines: [], pairedRuns: [], deadlineOf: {} });
-const PAIRING_MUT = ['freeRuns', 'waitingDeadlines', 'pairedRuns', 'deadlineOf'];
-
-const firstPos = (map, key) => (key in map ? map[key] : Infinity);
 
 const S4 = {
-  mut: { issue: [...PAIRING_MUT, 'issuedAt', 'cancelAt'], deliver: ['delAt'], release: ['relAt'],
-    consume: ['consIdx', 'cons', 'resultAt'] },
-  fresh: () => ({ ...pairingState(), issuedAt: {}, cons: [], consIdx: {}, resultAt: {},
-    delAt: {}, relAt: {}, cancelAt: {}, segDels: 0 }),
-  event: (a, e, P) => {
-    deadlinePairing(a, e, P);
+  mut: { issue: ['issuedAt'], deliver: ['delAt'], release: ['relAt'],
+    consume: ['consIdx', 'cons'] },
+  fresh: () => ({ issuedAt: {}, cons: [], consIdx: {}, delAt: {}, relAt: {},
+    segDels: 0 }),
+  event: (a, e) => {
     if (e.t === 'turn') a.segDels = 0;
-    if (e.t === 'issue') {
-      if (!(e.cmdIdx in a.issuedAt)) a.issuedAt[e.cmdIdx] = e.pos;
-      if (e.cmd?.c === 'cancelCall' && e.cmd.by === 'executor' && !(e.cmd.target in a.cancelAt)) {
-        a.cancelAt[e.cmd.target] = e.pos;
-      }
-    }
-    if (e.t === 'deliver') {
-      if (!(e.op in a.delAt)) a.delAt[e.op] = e.pos;
-      if (e.pos < closing(a) && a.seg) {
-        a.segDels += 1;
-        if (a.segDels > 1) hit(a, fail('two results delivered in one turn', { pos: e.pos }));
-      }
-    }
-    if (e.t === 'release' && !(e.op in a.relAt)) a.relAt[e.op] = e.pos;
+    if (e.t === 'issue') setFirst(a.issuedAt, e.cmdIdx, e.pos);
+    if (e.t === 'deliver') deliverS4(a, e);
+    if (e.t === 'release') setFirst(a.relAt, e.op, e.pos);
     if (e.t === 'consume') consumeS4(a, e);
   },
-  end: (a, item) => skippedMember(a, item.journalOut),
+  end: (a, item, P) => endS4(a, item.journalOut, P),
+};
+
+const RESULT_OF = new Set(['run', 'call', 'attach']);
+
+// The first position of each executor cancel's target, as journalOut
+// gives each issued command.
+const cancelsIn = (a, journal) => {
+  const at = {};
+  const note = ([idx, pos]) => {
+    const cmd = journalCmd(journal, Number(idx));
+    if (!cmd || !isExecutorCancelCmd(cmd)) return;
+    if (!(firstPos(at, cmd.target) <= pos)) setAt(at, cmd.target, pos);
+  };
+  Object.entries(a.issuedAt).forEach(note);
+  return at;
+};
+
+// The attempt as journalOut gives it: each consume's entry and kind, each
+// entry's kind, the deadline sleeps' runs and the executor's cancels.
+const factsS4 = (a, journal, P) => ({ journal,
+  cons: consumedIn(a.cons, journal), kindOf: journalKinds(journal),
+  deadlineOf: Object.fromEntries(pairFromJournal(journal, P)),
+  cancelAt: cancelsIn(a, journal) });
+
+const endS4 = (a, journal, P) => {
+  const F = factsS4(a, journal, P);
+  return nonMemberS4(a, F) ?? skippedMember(a, F);
 };
 
 const consumeS4 = (a, e) => {
-  if (e.entryIdx in a.consIdx) hit(a, fail('entry consumed twice', { idx: e.entryIdx }));
-  else a.consIdx[e.entryIdx] = e.pos;
-  const cls = classify(a, e.entry);
+  if (has(a.consIdx, e.entryIdx)) {
+    hit(a, fail('entry consumed twice', { idx: e.entryIdx }));
+  } else a.consIdx[e.entryIdx] = e.pos;
   a.cons.push({ pos: e.pos, idx: e.entryIdx });
-  if (cls.k === 'result' && ['run', 'call', 'attach'].includes(cls.c) && !(cls.op in a.resultAt)) {
-    a.resultAt[cls.op] = e.pos;
-  }
-  const msg = nonMemberMsg(a, e, cls);
-  if (msg) pend(a, e.pos, fail(msg, { idx: e.entryIdx }));
 };
 
 // The message for consuming a non-member of the race, else null. A deadline
 // sleep stops being pending once its run's result is consumed (§7.3).
-const nonMemberMsg = (a, e, cls) => {
-  if (cls.k === 'deadline') {
-    const run = a.deadlineOf[e.entry.of];
-    return (run !== undefined && firstPos(a.resultAt, run) < e.pos)
+const nonMemberMsg = (a, F, c) => {
+  if (c.cls.k === 'deadline') {
+    const run = own(F.deadlineOf, c.entry.of);
+    return run !== undefined && resultPosIn(F.cons, run) < c.pos
       ? "race consumed a deadline completion after its run's result" : null;
   }
-  if (cls.k !== 'result' || cls.c === 'run') return null;
-  return (firstPos(a.relAt, cls.op) < e.pos
-    || firstPos(a.cancelAt, e.entry.of) < e.pos)
+  if (c.cls.k !== 'result' || c.cls.c === 'run') return null;
+  return (firstPos(a.relAt, c.cls.op) < c.pos
+    || firstPos(F.cancelAt, c.entry.of) < c.pos)
     ? 'race consumed a result of an operation that is not a member' : null;
 };
-
-const memberAt = (a, entry, t, journal) => {
-  if (!(firstPos(a.issuedAt, entry.of) < t)) return false;
-  const cmd = journalCmd(journal, entry.of);
-  if (!cmd) return false;
-  if (isId(entry.value) || (cmd.c === 'run')) return true;
-  if (cmd.c === 'sleep' && cmd.op === 'deadline') {
-    const run = a.deadlineOf[entry.of];
-    const rn = run !== undefined ? runResult(journal, run) : null;
-    return run !== undefined && !(firstPos(a.resultAt, run) < t) && !(rn && rn.idx < entry.idx);
-  }
-  return (a.rootExit ?? Infinity) > t && !(firstPos(a.delAt, cmd.op) < t)
-    && !(firstPos(a.relAt, cmd.op) < t) && !(firstPos(a.cancelAt, entry.of) < t);
+const nonMemberS4 = (a, F) => {
+  const msgs = F.cons.filter((c) => c.pos <= a.cut)
+    .map((c) => nonMemberMsg(a, F, c));
+  const msg = msgs.find(Boolean);
+  return msg ? fail(msg) : null;
 };
 
-const skippedMember = (a, journal) => {
-  const bad = a.cons.filter((c) => c.pos <= a.cut).find((c) => journal.some((e) =>
-    e.e === 'notif' && e.idx < c.idx && !(firstPos(a.consIdx, e.idx) < c.pos)
-    && memberAt(a, e, c.pos, journal)));
-  return bad ? fail('race consumed an entry past a member it skipped', bad) : null;
+// A deadline sleep is a member while its run's result is neither consumed
+// nor journaled before it.
+const deadlineOpenS4 = (F, entry, t) => {
+  const run = own(F.deadlineOf, entry.of);
+  if (run === undefined) return false;
+  const rn = runResult(F.journal, run);
+  return !(resultPosIn(F.cons, run) < t) && !(rn && rn.idx < entry.idx);
+};
+// An awaited operation is a member until the root exits or it is
+// delivered, released or cancelled.
+const awaitedS4 = (a, F, entry, op, t) => (a.rootExit ?? Infinity) > t
+  && !(firstPos(a.delAt, op) < t) && !(firstPos(a.relAt, op) < t)
+  && !(firstPos(F.cancelAt, entry.of) < t);
+
+const memberAt = (a, F, entry, t) => {
+  if (!(firstPos(a.issuedAt, entry.of) < t)) return false;
+  const cls = F.kindOf(entry.idx);
+  if (cls.k === 'id' || cls.k === 'sample') return true;
+  if (cls.k === 'deadline') return deadlineOpenS4(F, entry, t);
+  if (cls.k !== 'result') return false;
+  return cls.c === 'run' || awaitedS4(a, F, entry, cls.op, t);
+};
+
+const skippedMember = (a, F) => {
+  const skips = (c) => F.journal.some((e) => e.e === 'notif'
+    && e.idx < c.idx && !(firstPos(a.consIdx, e.idx) < c.pos)
+    && memberAt(a, F, e, c.pos));
+  const bad = a.cons.filter((c) => c.pos <= a.cut).find(skips);
+  return bad ? fail('race consumed an entry past a member it skipped', bad)
+    : null;
 };
 
 // =====================================================================
@@ -592,107 +698,263 @@ const quietFrozen = (a, e) => {
   else if (e.t === 'abort' && e.cause !== 'deadline') pend(a, e.pos, fail('non-deadline abort while frozen'));
 };
 
+// What is pending at a blocked violation turns on journalOut: which
+// commands are runs, calls and sends, which consumed entry is a command's
+// result or the journal's first id (HISTORY.md, Terms, "Recorded"), and
+// which is a cancel (R15; de-21: a result may be consumed before its
+// command is issued, and the trace's copy of an entry may differ). So the
+// monitor keeps, by journal index and in sorted order, the commands issued
+// and the entries consumed (each with how often, and how often before the
+// root's exit and the freeze), the count of journal turns and the entries
+// they named, and at each blocked violation a snapshot of the first three;
+// it judges every snapshot at the attempt's end (review mxuuxod1-uk8nkt
+// F8: these sets are sorted and hold each index once).
 const S6 = {
-  mut: { issue: ['openRuns', 'openIds'], consume: ['queued'], violation: ['watch'] },
-  fresh: () => ({ openRuns: [], openIds: [], queued: [], watch: [] }),
+  fresh: () => ({ issued6: [], cons6: {}, turns6: 0, named6: [],
+    blocked6: [] }),
   event: (a, e) => {
     quietFrozen(a, e);
-    if (e.t === 'issue' && e.cmd?.c === 'run') a.openRuns.push(e.cmdIdx);
-    if (e.t === 'issue' && ['call', 'send'].includes(e.cmd?.c)) a.openIds.push(e.cmdIdx);
-    if (e.t === 'consume' && e.entry?.e === 'notif') {
-      if (isId(e.entry.value)) a.openIds = a.openIds.filter((i) => i !== e.entry.of);
-      else a.openRuns = a.openRuns.filter((i) => i !== e.entry.of);
-    }
-    if (e.t === 'consume') {
-      const cancelCause = e.entry?.e === 'cancel' && a.rootExit === null && a.freeze === null;
-      a.queued.push({ idx: e.entryIdx, cancel: cancelCause });
-    }
+    if (e.t === 'issue') a.issued6 = addTo(a.issued6, e.cmdIdx);
+    if (e.t === 'consume') consumeS6(a, e);
     if (e.t === 'turn' && e.cause === 'journal') {
-      if (a.watch.includes(e.entryIdx)) hit(a, fail('blocked-handler violation while a cause was queued'));
-      a.queued = a.queued.filter((q) => q.idx !== e.entryIdx);
+      a.turns6 += 1;
+      a.named6 = addTo(a.named6, e.entryIdx);
     }
-    if (e.t === 'violation' && e.kind === 'blocked') blockedAt(a, e);
+    if (e.t === 'violation' && e.kind === 'blocked') {
+      a.blocked6 = [...a.blocked6,
+        { issued: a.issued6, cons: a.cons6, turns: a.turns6 }];
+    }
   },
+  end: (a, item) => (a.blocked6.some(pendingS6(a, item.journalOut))
+    ? fail(S6_PENDING) : null),
 };
 
-const blockedAt = (a, e) => {
-  if (a.openRuns.length || a.openIds.length || a.queued.some((q) => q.cancel)) {
-    hit(a, fail('blocked-handler violation while something is pending', { pos: e.pos }));
-  }
-  a.watch.push(...a.queued.map((q) => q.idx));
+const S6_PENDING = 'blocked-handler violation while something is pending';
+
+// One more consume of the entry, counting whether it came before the
+// root's exit and the freeze.
+const consumeS6 = (a, e) => {
+  const was = own(a.cons6, e.entryIdx) ?? { n: 0, early: 0 };
+  const early = a.rootExit === null && a.freeze === null ? 1 : 0;
+  a.cons6 = { ...a.cons6,
+    [e.entryIdx]: { n: was.n + 1, early: was.early + early } };
+};
+
+// Whether something was pending at the blocked violation `b`: a run with
+// no result consumed, a call or send whose journal's first id was not
+// consumed, or more causes consumed than journal turns taken (a cause is
+// an entry some journal turn names, or a cancel consumed before the
+// root's exit and the freeze).
+const pendingS6 = (a, journal) => (b) => b.issued.some(runOpenS6(journal, b))
+  || b.issued.some(idOpenS6(journal, b)) || queuedS6(a, journal, b);
+
+const entryIn = (journal, k) => journal.find((x) => x.idx === k) ?? null;
+
+// A run issued before `b` with no result consumed before it.
+const runOpenS6 = (journal, b) => (i) => {
+  const answers = (k) => entryIn(journal, k)?.e === 'notif'
+    && entryIn(journal, k).of === i;
+  return journalCmd(journal, i)?.c === 'run'
+    && !Object.keys(b.cons).map(Number).some(answers);
+};
+
+// A call or send issued before `b` whose journal's first id was not
+// consumed before it.
+const idOpenS6 = (journal, b) => (i) =>
+  CALLS.has(journalCmd(journal, i)?.c) && !has(b.cons, firstIdIn(journal, i));
+
+// More causes consumed before `b` than journal turns taken by then.
+const queuedS6 = (a, journal, b) => {
+  const causes = (k) => (a.named6.includes(k) ? b.cons[k].n
+    : Number(entryIn(journal, k)?.e === 'cancel') * b.cons[k].early);
+  return Object.keys(b.cons).map(Number)
+    .reduce((n, k) => n + causes(k), 0) > b.turns;
 };
 
 // =====================================================================
 // S7: one cause per turn, the head of the cause queue.
-// Kept: whether a first turn was seen, the last cause index taken, the
-// cause queue (consumed entries not yet taken, with their kind, operation,
-// and whether a cancel was consumed before the root's exit and the freeze),
-// the released operations, and the open turn's summary.
+// Kept: the count of first turns, the last cause index taken, the consumed
+// entries (journal index, and whether it came before the root's exit and
+// the freeze), the indices taken, the released operations, and one record
+// per journal turn. S7's predicate classifies an entry, and the command it
+// answers, from journalOut and judges only what happened within the cut;
+// both are known only at the attempt's end (R15). So the monitor keeps,
+// per journal turn, the indices it named and passed over and what the turn
+// did, with the positions it must check against the cut, and judges every
+// record at the end (de-21: the trace's copy of an entry may be forged,
+// and a command's issue may come after its result was consumed).
 
-// Whether a journal turn acted on its cause: a cancel's turn delivers
-// nothing; a result's turn delivers it, issues its sleep's next link, or
-// latches closing before any delivery (owner ruling R20).
-const actedS7 = (a, seg, c, nextPos) => {
-  const none = seg.dels.length === 0;
-  if (c.k === 'cancel') return none;
-  const latched = none && closing(a) >= seg.start && closing(a) < nextPos;
-  const chained = none && seg.issues.some((i) => i.c === 'sleep'
-    && i.op === c.op);
-  return (seg.dels.length === 1 && seg.dels[0].op === c.op) || latched
-    || chained;
+// The kind of each journal entry, as journalOut gives it.
+const cmdTable = (journal) => Object.fromEntries(journal
+  .filter((e) => e.e === 'cmd')
+  .map((e) => [e.idx, def({ c: e.cmd.c, op: e.cmd.op })]));
+const journalKinds = (journal) => {
+  const base = { cmd: {}, jin: cmdTable(journal) };
+  const entryAt = (idx) => journal.find((x) => x.idx === idx) ?? null;
+  return (idx) => classify(base, entryAt(idx));
 };
 
-const turnEndS7 = (a, seg, P, x, nextPos) => {
-  if (seg.cause !== 'journal' || !seg.causeEntry) return;
-  if (seg.dels.length > 1) {
-    hit(a, fail('two deliveries in one turn', { turn: seg.start }));
-    return;
-  }
-  if (actedS7(a, seg, seg.causeEntry, nextPos)) return;
-  pend(a, completeFrom(seg, nextPos),
-    fail('turn did not act on the head of the cause queue',
-      { turn: seg.start }));
+// The consumes kept as { idx, pos }, each with its entry and kind as
+// journalOut gives them.
+const consumedIn = (cons, journal) => {
+  const kindOf = journalKinds(journal);
+  const withEntry = (c) => ({ ...c, cls: kindOf(c.idx),
+    entry: journal.find((x) => x.idx === c.idx) ?? null });
+  return cons.map(withEntry);
+};
+
+// Where the race first consumed a result of `op` (of a run, call or
+// attach), or Infinity.
+const resultPosIn = (cons, op) => Math.min(...cons
+  .filter((c) => c.cls.k === 'result' && c.cls.op === op
+    && RESULT_OF.has(c.cls.c)).map((c) => c.pos));
+
+// Deadline sleeps paired with runs as journalOut lists them, by index:
+// each with the nearest earlier run that declares a deadline and is not
+// yet paired, else the nearest later one.
+const pairFromJournal = (journal, P) => {
+  const cmds = journal.filter((e) => e.e === 'cmd')
+    .sort((x, y) => x.idx - y.idx);
+  const runs = cmds.filter((e) => e.cmd.c === 'run'
+    && own(P.ops, e.cmd.op)?.deadline !== undefined);
+  const taken = [];
+  const pickRun = (d) => {
+    const free = runs.filter((r) => !taken.includes(r.cmd.op));
+    return free.filter((r) => r.idx < d.idx).at(-1)
+      ?? free.find((r) => r.idx > d.idx);
+  };
+  const pairOne = (pairs, d) => {
+    const run = pickRun(d);
+    if (!run) return pairs;
+    taken.push(run.cmd.op);
+    return [...pairs, [d.idx, run.cmd.op]];
+  };
+  return cmds.filter((e) => e.cmd.c === 'sleep' && e.cmd.op === 'deadline')
+    .reduce(pairOne, []);
+};
+
+// Where the race first consumed the completion of `op`'s deadline sleep.
+const deadlinePosIn = (cons, pairs, op) => {
+  const ofOp = (c) => c.cls.k === 'deadline'
+    && pairs.some(([idx, run]) => idx === c.entry.of && run === op);
+  return Math.min(...cons.filter(ofOp).map((c) => c.pos));
 };
 
 const S7 = {
   mut: { release: ['rel'], consume: ['queue'], turn: ['taken'] },
   fresh: () => ({ firsts: 0, lastCause: null, queue: [], taken: [],
-    rel: [] }),
+    rel: [], t7: [] }),
   event: (a, e) => {
-    if (e.t === 'release' && !a.rel.includes(e.op)) a.rel.push(e.op);
+    // Kept sorted, as the turn records copy it (review mxw08leq-tyoks6 F4).
+    if (e.t === 'release') a.rel = addTo(a.rel, e.op);
     if (e.t === 'consume') {
-      const cls = classify(a, e.entry);
-      a.queue.push({ idx: e.entryIdx, k: cls.k, op: cls.op ?? null,
+      a.queue.push({ idx: e.entryIdx,
         early: a.rootExit === null && a.freeze === null });
     }
     if (e.t === 'turn') turnS7(a, e);
     const outside = a.seg?.cause !== 'journal';
     if (e.t === 'deliver' && e.pos < closing(a) && outside) {
-      hit(a, fail('delivery outside a journal turn', { pos: e.pos }));
+      pend(a, e.pos, fail('delivery outside a journal turn', { pos: e.pos }));
     }
   },
-  turnEnd: turnEndS7,
+  turnEnd: (a, seg, P, x, nextPos) => turnEndS7(a, seg, nextPos),
+  end: (a, item) => endS7(a, journalKinds(item.journalOut), item.journalOut),
+};
+
+// Checks on a turn's cause, before any record: S7 judges only events
+// within the cut, so each failure waits on the cut at its own event.
+const firstTurnS7 = (a, e, at) => {
+  if (e.cause === 'first') {
+    a.firsts += 1;
+    if (a.firsts > 1) at('two first turns');
+  } else if (a.nSeg === 1) at('the first turn has another cause');
+  if (e.cause === 'local' && e.pos < closing(a)) {
+    at('local turn while the attempt is open');
+  }
 };
 
 const turnS7 = (a, e) => {
-  if (e.cause === 'first') {
-    a.firsts += 1;
-    if (a.firsts > 1) hit(a, fail('two first turns'));
-  } else if (a.nSeg === 1) hit(a, fail('the first turn has another cause'));
-  if (e.cause === 'local' && e.pos < closing(a)) pend(a, e.pos, fail('local turn while the attempt is open'));
+  const at = (msg, detail) => pend(a, e.pos, fail(msg, detail));
+  firstTurnS7(a, e, at);
   if (e.cause !== 'journal') return;
-  if (e.pos >= closing(a)) { hit(a, fail('journal turn during closing')); return; }
-  if (e.entryIdx === undefined) { hit(a, fail('journal turn names no cause')); return; }
-  if (a.lastCause !== null && !(e.entryIdx > a.lastCause)) hit(a, fail('turns took causes out of queue order'));
+  if (e.pos >= closing(a)) { at('journal turn during closing'); return; }
+  if (e.entryIdx === undefined) { at('journal turn names no cause'); return; }
+  if (a.lastCause !== null && !(e.entryIdx > a.lastCause)) {
+    at('turns took causes out of queue order');
+  }
   a.lastCause = e.entryIdx;
-  const skipped = a.queue.find((q) => q.idx < e.entryIdx && !a.taken.includes(q.idx)
-    && ((q.k === 'cancel' && q.early) || (q.k === 'result' && !a.rel.includes(q.op))));
-  if (skipped) hit(a, fail('turn skipped a queued cause', { turn: e.pos, skipped: skipped.idx }));
-  const cause = a.queue.find((q) => q.idx === e.entryIdx) ?? null;
+  const passed = a.queue.filter(passedOver(a, e.entryIdx));
+  const consumed = a.queue.some((q) => q.idx === e.entryIdx);
   a.taken.push(e.entryIdx);
-  if (!cause) { hit(a, fail('turn names an entry not consumed before it')); return; }
-  if (!['cancel', 'result'].includes(cause.k)) { hit(a, fail('turn caused by an entry that is no cause')); return; }
-  a.seg.causeEntry = cause;
+  if (!consumed) { at('turn names an entry not consumed before it'); return; }
+  a.t7 = [...a.t7, { pos: e.pos, idx: e.entryIdx, passed, rel: [...a.rel] }];
+};
+const passedOver = (a, idx) => (q) => q.idx < idx && !a.taken.includes(q.idx);
+
+// What a recorded turn did, once it ends: its first delivery (a second one
+// fails where it happened), its issues, whether closing latched in it, and
+// where it became complete.
+const turnEndS7 = (a, seg, nextPos) => {
+  const r = a.t7.at(-1);
+  if (seg.cause !== 'journal' || r?.pos !== seg.start) return;
+  if (seg.dels.length > 1) {
+    pend(a, seg.dels[1].pos,
+      fail('two deliveries in one turn', { turn: seg.start }));
+  }
+  const del = seg.dels[0] ?? null;
+  const latch = closing(a) >= seg.start && closing(a) < nextPos;
+  const complete = completeFrom(seg, nextPos);
+  const done = { del: del && { op: del.op, pos: del.pos },
+    issues: seg.issues.map(({ pos, idx }) => ({ pos, idx })),
+    latchAt: latch ? closing(a) : null,
+    completeAt: Number.isFinite(complete) ? complete : null };
+  a.t7 = [...a.t7.slice(0, -1), { ...r, ...done }];
+};
+
+// The earliest recorded turn within the cut that fails, judged with the
+// kinds journalOut gives.
+const endS7 = (a, kindOf, journal) => {
+  const inCut = (r) => r.pos <= a.cut;
+  return a.t7.filter(inCut).map(judgeS7(a, kindOf, journal))
+    .find((f) => f !== null) ?? null;
+};
+
+// A queued cause ahead of the turn's own that had no turn: a cancel
+// consumed before the root's exit and the freeze, or a result whose
+// operation was not released before the turn.
+const skippedS7 = (kindOf, r) => r.passed.some((q) => {
+  const c = kindOf(q.idx);
+  return (c.k === 'cancel' && q.early)
+    || (c.k === 'result' && !r.rel.includes(c.op));
+});
+
+const judgeS7 = (a, kindOf, journal) => (r) => {
+  if (skippedS7(kindOf, r)) {
+    return fail('turn skipped a queued cause', { turn: r.pos });
+  }
+  const c = kindOf(r.idx);
+  if (!['cancel', 'result'].includes(c.k)) {
+    return fail('turn caused by an entry that is no cause', { turn: r.pos });
+  }
+  const complete = r.completeAt !== null && r.completeAt <= a.cut;
+  if (!complete || actedS7(a, r, c, journal)) return null;
+  return fail('turn did not act on the head of the cause queue',
+    { turn: r.pos });
+};
+
+// Whether a complete journal turn acted on its cause, counting only what
+// happened within the cut: a cancel's turn delivers nothing; a result's
+// turn delivers it, issues its sleep's next link, or latches closing
+// before any delivery (owner ruling R20).
+const actedS7 = (a, r, c, journal) => {
+  const del = r.del && r.del.pos <= a.cut ? r.del.op : null;
+  if (c.k === 'cancel') return del === null;
+  if (del !== null) return del === c.op;
+  const nextLink = (i) => {
+    const cmd = journalCmd(journal, i.idx);
+    return i.pos <= a.cut && cmd?.c === 'sleep' && cmd.op === c.op;
+  };
+  return (r.latchAt !== null && r.latchAt <= a.cut) || r.issues.some(nextLink);
 };
 
 // =====================================================================
@@ -712,57 +974,131 @@ const clockFresh = () => ({ overflow: false, maxS: null, firstS: null, bound: nu
 // Exact anchor: the first clock read in a turn after its last sample and
 // delivery. Links issued in the turn take it when the turn closes, else the
 // bound at their issue.
-const clockEvent = (a, e, P) => {
-  if (e.t === 'violation' && e.kind === 'overflow') a.overflow = true;
-  if (e.t === 'turn') { closeAnchors(a); a.segSettled = -1; a.segFirstTrue = null; }
-  if (e.t === 'sample') {
-    if (a.segFirstTrue === null || a.segFirstTrue === undefined) a.segFirstTrue = e.trueTime;
-    if (a.lastTrue !== null && e.trueTime < a.lastTrue) a.ttDown = true;
-    a.maxS = Math.max(a.maxS ?? -Infinity, e.reading);
-    a.firstS ??= e.reading;
-    a.bound = Math.max(a.bound ?? -Infinity, e.reading);
-    a.lastTrue = e.trueTime;
-    a.E = Math.max(a.E, e.reading - e.trueTime);
-    a.segSettled = e.pos;
-    a.segL = null;
-  }
-  if (e.t === 'deliver') {
-    a.segSettled = e.pos;
-    a.segL = null;
-    if (a.links[e.op]) credit(a, e.op);
-  }
-  if (e.t === 'issue' && e.cmd?.c === 'sleep' && e.cmd.op !== 'deadline') {
-    credit(a, e.cmd.op);
-    const link = { ms: e.cmd.ms, anchor: null, boundAt: a.bound, issueTrue: a.segFirstTrue ?? null };
-    (a.links[e.cmd.op] ??= []).push(link);
-    a.unanchored.push({ op: e.cmd.op, i: a.links[e.cmd.op].length - 1 });
-  }
-  if (e.t === 'clock' && a.segSettled !== null && a.segSettled !== undefined && a.segL === null) a.segL = e.L;
+const sampleClock = (a, e) => {
+  if (a.segFirstTrue == null) settleLeads(a, e.trueTime);
+  a.segFirstTrue ??= e.trueTime;
+  if (a.lastTrue !== null && e.trueTime < a.lastTrue) a.ttDown = true;
+  a.maxS = Math.max(a.maxS ?? -Infinity, e.reading);
+  a.firstS ??= e.reading;
+  a.bound = Math.max(a.bound ?? -Infinity, e.reading);
+  a.lastTrue = e.trueTime;
+  a.E = Math.max(a.E, e.reading - e.trueTime);
+  a.segSettled = e.pos;
+  a.segL = null;
 };
 
+const deliverClock = (a, e) => {
+  a.segSettled = e.pos;
+  a.segL = null;
+  if (has(a.links, e.op)) credit(a, e.op);
+};
+
+const isSleepLink = (cmd) => cmd.c === 'sleep' && cmd.op !== 'deadline';
+
+const issueClock = (a, e) => {
+  const op = e.cmd.op;
+  credit(a, op);
+  const link = { ms: e.cmd.ms, anchor: null, closed: false,
+    boundAt: a.bound, issueTrue: a.segFirstTrue ?? 'wait' };
+  const links = [...(own(a.links, op) ?? []), link];
+  setAt(a.links, op, links);
+  a.unanchored.push({ op, i: links.length - 1 });
+};
+
+// The clock facts each event type writes; an event has one type, so the
+// steps never meet (review mxuuxod1-uk8nkt F7: one step per type keeps
+// the dispatch within the house limits).
+const violationClock = (a, e) => {
+  if (e.kind === 'overflow') a.overflow = true;
+};
+const turnClock = (a) => {
+  closeAnchors(a);
+  unsettledLeads(a);
+  a.segSettled = -1;
+  a.segFirstTrue = null;
+};
+const linkClock = (a, e) => {
+  if (isSleepLink(e.cmd)) issueClock(a, e);
+};
+const readClock = (a, e) => {
+  if (a.segSettled != null && a.segL === null) a.segL = e.L;
+};
+const CLOCK_STEPS = { violation: violationClock, turn: turnClock,
+  sample: (a, e) => sampleClock(a, e), deliver: (a, e) => deliverClock(a, e),
+  issue: linkClock, clock: readClock };
+
+const clockEvent = (a, e) => own(CLOCK_STEPS, e.t)?.(a, e);
+
+// A link's anchor is fixed when its turn closes; with no exact anchor and
+// no bound at its issue (no sample yet) it stays null, which counts as no
+// bound at all, as the predicate's -Infinity does (de-21).
 const closeAnchors = (a) => {
-  a.unanchored.forEach(({ op, i }) => {
-    const link = a.links[op]?.[i];
-    if (link && link.anchor === null) link.anchor = a.segL ?? link.boundAt;
-  });
+  const anchor = ({ op, i }) => {
+    const link = own(a.links, op)?.[i];
+    if (link && !link.closed) {
+      link.anchor = a.segL ?? link.boundAt;
+      link.closed = true;
+    }
+  };
+  a.unanchored.forEach(anchor);
   a.unanchored = [];
   a.segL = null;
 };
 
-const credit = (a, op) => {
-  const open = a.links[op] ?? [];
-  open.forEach((link) => {
-    const anchor = link.anchor ?? a.segL ?? link.boundAt;
+// Credits one link: the bound grows to its anchor plus its length, and the
+// lead to its length less the true time that passed since its issue.
+const creditLink = (a) => (link) => {
+  const anchor = link.closed ? link.anchor : a.segL ?? link.boundAt;
+  if (anchor !== null) {
     a.bound = Math.max(a.bound ?? -Infinity, anchor + link.ms);
-    a.credited += 1;
-    if (link.issueTrue === null || a.segFirstTrue === null || a.segFirstTrue === undefined) a.noLead = true;
-    else a.lead = Math.max(a.lead, link.ms - (a.segFirstTrue - link.issueTrue));
-  });
-  a.links[op] = [];
+  }
+  a.credited += 1;
+  leadOfLink(a, link);
 };
 
-const CLOCK_MUT = { turn: ['links:3'], issue: ['links:3', 'unanchored', 'sl:2', 'ownIssued'], deliver: ['links:3'],
-  clock: ['reads'], consume: ['consumedOf'], release: ['rel'] };
+// A link's lead is measured between the first samples of the turns that
+// issued and credited it, wherever in those turns they lie, as P5's
+// predicate measures it (R17's long run: a sample moved after a credit).
+// One that a turn's sample has not yet settled ("wait") waits for it; a
+// turn with no sample leaves its links with no lead.
+const leadOfLink = (a, link) => {
+  if (link.issueTrue === null) { a.noLead = true; return; }
+  if (link.issueTrue === 'wait' || a.segFirstTrue == null) {
+    a.leadWait = [...a.leadWait ?? [],
+      { ms: link.ms, issueTrue: link.issueTrue }];
+    return;
+  }
+  a.lead = Math.max(a.lead, link.ms - (a.segFirstTrue - link.issueTrue));
+};
+// The turn's first sample, at true time `T`, settles what waited for it.
+const settleLeads = (a, T) => {
+  const settle = (link) => {
+    if (link.issueTrue === 'wait') link.issueTrue = T;
+  };
+  Object.values(a.links).flat().forEach(settle);
+  const leadOf = (w) => w.ms - (T - (w.issueTrue === 'wait' ? T
+    : w.issueTrue));
+  a.lead = Math.max(a.lead, ...(a.leadWait ?? []).map(leadOf));
+  a.leadWait = [];
+};
+// The turn ends: what still waits for its sample has no lead.
+const unsettledLeads = (a) => {
+  if ((a.leadWait ?? []).length) a.noLead = true;
+  a.leadWait = [];
+  const unsettle = (link) => {
+    if (link.issueTrue === 'wait') link.issueTrue = null;
+  };
+  Object.values(a.links).flat().forEach(unsettle);
+};
+
+const credit = (a, op) => {
+  (own(a.links, op) ?? []).forEach(creditLink(a));
+  setAt(a.links, op, []);
+};
+
+const CLOCK_MUT = { turn: ['links:3'], sample: ['links:3'],
+  issue: ['links:3', 'unanchored', 'iss3', 'ownIssued'], deliver: ['links:3'],
+  clock: ['reads'], consume: ['cons3'], release: ['rel'] };
 const clockMonitor = (id, check) => monitor(id, {
   mut: CLOCK_MUT,
   fresh: clockFresh,
@@ -815,7 +1151,7 @@ const P5 = clockMonitor('S8.P5', {
     }
   },
   end: (a) => {
-    if (a.ttDown || a.noLead) return null;
+    if (a.ttDown || a.noLead || (a.leadWait ?? []).length) return null;
     const E = Math.max(0, a.E);
     const lead = Math.max(0, a.lead);
     const bad = a.reads.find((r) => r.L > r.lastTrue + E + lead * r.credited);
@@ -824,31 +1160,60 @@ const P5 = clockMonitor('S8.P5', {
 });
 
 // P3: the links of a delivered sleep sum to its rounded duration, each in
-// range, each issued after the previous one was consumed and its turn
-// sampled. Kept per sleep: the sum and count of its links, whether a link
-// broke the order, and the last link's index; and the results consumed.
+// range, each issued after the previous one's result was consumed and its
+// own turn sampled. Which commands are a sleep's links, and which entry is
+// a link's result, is journalOut's to say, as P3's predicate reads it
+// (R15; de-21: a link's issue in the trace may be missing, late or
+// another attempt's). So the monitor keeps each command's first issue
+// (with whether its turn had sampled by then), each entry's first consume
+// and the sleeps delivered, and judges them at the attempt's end.
+const EARLY_LINK_MSG = 'next link issued before the previous link was credited';
+
+const issueP3 = (a, e) => setFirst(a.iss3, e.cmdIdx,
+  { pos: e.pos, sampled: !!a.seg && !!a.segHasSample });
+
 const P3 = clockMonitor('S8.P3P9', {
   event: (a, e, P) => {
-    a.sl ??= {};
-    a.consumedOf ??= [];
-    if (e.t === 'consume' && e.entry?.e === 'notif') a.consumedOf.push(e.entry.of);
-    if (e.t === 'issue' && e.cmd?.c === 'sleep' && e.cmd.op !== 'deadline') {
-      const s = (a.sl[e.cmd.op] ??= { sum: 0, n: 0, bad: false, last: null, range: false });
-      if (s.last !== null && !(a.consumedOf.includes(s.last) && a.segHasSample)) s.bad = true;
-      s.sum += e.cmd.ms;
-      s.n += 1;
-      s.last = e.cmdIdx;
-      if (e.cmd.ms < 1 || e.cmd.ms > MAX_LINK) s.range = true;
-    }
-    if (e.t === 'deliver' && P.ops[e.op]?.s === 'sleep') {
-      const s = a.sl[e.op] ?? { sum: 0, n: 0, bad: false, range: false };
-      const rounded = Math.ceil(P.ops[e.op].ms);
-      if (s.sum !== rounded) clockFail(a, fail('links do not sum to the duration', { op: e.op }));
-      else if (rounded > 0 && s.range) clockFail(a, fail('link length out of range'));
-      else if (s.bad) clockFail(a, fail('next link issued before the previous link was credited'));
+    a.iss3 ??= {};
+    a.cons3 ??= {};
+    a.dels3 ??= [];
+    if (e.t === 'issue') issueP3(a, e);
+    if (e.t === 'consume') setFirst(a.cons3, e.entryIdx, e.pos);
+    if (e.t === 'deliver' && own(P.ops, e.op)?.s === 'sleep') {
+      a.dels3 = addTo(a.dels3, e.op);
     }
   },
+  end: (a, item, P) => a.dels3.map((op) =>
+    linksP3(a, item.journalOut, op, own(P.ops, op))).find((f) => f) ?? null,
 });
+
+// One delivered sleep, operation `op` with statement `st`, against its
+// links in journalOut.
+const linksP3 = (a, journal, op, st) => {
+  const links = journal.filter((e) => e.e === 'cmd' && isSleepLink(e.cmd)
+    && e.cmd.op === op);
+  const total = links.reduce((sum, e) => sum + e.cmd.ms, 0);
+  const rounded = Math.ceil(st.ms);
+  if (total !== rounded) {
+    return fail('links do not sum to the duration', { op });
+  }
+  const outOfRange = (e) => e.cmd.ms < 1 || e.cmd.ms > MAX_LINK;
+  if (rounded > 0 && links.some(outOfRange)) {
+    return fail('link length out of range');
+  }
+  return links.slice(1).some(creditedLate(a, journal, links))
+    ? fail(EARLY_LINK_MSG) : null;
+};
+
+// Link j + 1 came before link j's result was consumed, or before its own
+// turn applied a sample.
+const creditedLate = (a, journal, links) => (next, j) => {
+  const notif = journal.find((e) => e.e === 'notif' && e.of === links[j].idx);
+  const iss = has(a.iss3, next.idx) ? a.iss3[next.idx] : null;
+  const consumed = !!notif && !!iss && has(a.cons3, notif.idx)
+    && a.cons3[notif.idx] < iss.pos;
+  return !(consumed && iss.sampled);
+};
 
 // P7: each delivery before closing follows a sample its own turn issued.
 // Kept: the samples issued in the open turn and whether one was applied.
@@ -870,21 +1235,43 @@ const P7 = clockMonitor('S8.P7', {
 // turn; a released operation never delivered or continued; and reads after
 // a released sleep within the P6 bound. Kept: the released operations, the
 // open turn's summary, and the first failure pending on the cut.
+// A command issued once something was released, with what was released
+// before it: whether it continued a released sleep turns on the command
+// journalOut holds at its index, as P8's predicate reads it (de-21: an
+// issue that never reached the journal continues nothing).
+const LATE_MSG = 'released operation delivered or continued';
+const releaseP8 = (a, e, P) => {
+  if (a.rel.includes(e.op)) return;
+  // Kept sorted, as the late-issue records copy it (review mxw08leq-tyoks6
+  // F4).
+  a.rel = addTo(a.rel, e.op);
+  if (own(P.ops, e.op)?.s === 'sleep') a.releasedSleep = true;
+};
+const continuedP8 = (a, item) => a.lateIssues.some((x) => {
+  const cmd = journalCmd(item.journalOut, x.idx);
+  return !!cmd && isSleepLink(cmd) && x.rel.includes(cmd.op);
+});
+
+// A read after a released sleep stays within the P6 bound.
+const readP8 = (a, e) => {
+  const f = a.releasedSleep && a.maxS !== null ? withinBound(a, e.L) : null;
+  if (f) clockFail(a, f);
+};
+
 const P8 = clockMonitor('S8.P8', {
   event: (a, e, P) => {
     a.rel ??= [];
-    if (e.t === 'release' && !a.rel.includes(e.op)) {
-      a.rel.push(e.op);
-      if (P.ops[e.op]?.s === 'sleep') a.releasedSleep = true;
+    a.lateIssues ??= [];
+    if (e.t === 'release') releaseP8(a, e, P);
+    if (e.t === 'deliver' && a.rel.includes(e.op)) {
+      clockFail(a, fail(LATE_MSG));
     }
-    const late = (e.t === 'deliver' && a.rel.includes(e.op))
-      || (e.t === 'issue' && e.cmd?.c === 'sleep' && e.cmd.op !== 'deadline' && a.rel.includes(e.cmd.op));
-    if (late) clockFail(a, fail('released operation delivered or continued'));
-    if (e.t === 'clock' && a.releasedSleep && a.maxS !== null) {
-      const f = withinBound(a, e.L);
-      if (f) clockFail(a, f);
+    if (e.t === 'issue' && a.rel.length) {
+      a.lateIssues = [...a.lateIssues, { idx: e.cmdIdx, rel: [...a.rel] }];
     }
+    if (e.t === 'clock') readP8(a, e);
   },
+  end: (a, item) => (continuedP8(a, item) ? fail(LATE_MSG) : null),
   turnEnd: (a, seg, P, x, nextPos) => {
     const n = seg.samples.length;
     if (seg.cause === 'local') {
@@ -893,8 +1280,10 @@ const P8 = clockMonitor('S8.P8', {
     }
     if (n > 1) pend(a, seg.start, fail('turn without exactly one sample'));
     if (n === 0) pend(a, nextPos, fail('turn without exactly one sample'));
-    const own = seg.samples.every((s) => seg.issues.some((i) => i.idx === s.cmdIdx));
-    if (!own) pend(a, seg.start, fail('turn applied a sample another turn issued'));
+    const issuedHere = (s) => seg.issues.some((i) => i.idx === s.cmdIdx);
+    if (!seg.samples.every(issuedHere)) {
+      pend(a, seg.start, fail('turn applied a sample another turn issued'));
+    }
   },
 });
 
@@ -905,93 +1294,178 @@ const P8 = clockMonitor('S8.P8', {
 // after the cut, and persisted, is known only at attemptEnd), and whether
 // a delivery came after closing and whether a refused start was recorded.
 
+// Whether a consumed entry answers a command, and which, is journalOut's to
+// say (R15; de-21: the trace's copy of an entry may differ from it). So
+// each consume is kept, with each command's first issue, until the end.
 const S11 = {
-  mut: { issue: ['issued', 'others'], release: ['rel'] },
-  fresh: () => ({ issued: [], rel: [], others: [], lateDeliver: false, refused: false }),
+  mut: { issue: ['others', 'issuedAt'], release: ['rel'] },
+  fresh: () => ({ issuedAt: {}, rel: [], others: [], cons11: [],
+    lateDeliver: false, refused: false }),
   event: (a, e) => {
-    if (e.t === 'issue') {
-      a.issued.push(e.cmdIdx);
-      if (!(e.cmd?.c === 'cancelCall' && e.cmd.by === 'executor')) {
-        a.others.push({ pos: e.pos, idx: e.cmdIdx, closing: e.pos >= closing(a) });
-      }
-    }
-    if (e.t === 'consume' && e.entry?.e === 'notif' && !a.issued.includes(e.entry.of)) {
-      hit(a, fail('race awaited a command this attempt had not issued', { idx: e.entryIdx }));
+    if (e.t === 'issue') issueS11(a, e);
+    if (e.t === 'consume') {
+      a.cons11 = [...a.cons11, { idx: e.entryIdx, pos: e.pos }];
     }
     if (e.t === 'release' && !a.rel.includes(e.op)) a.rel.push(e.op);
-    if (e.t === 'deliver' && a.rel.includes(e.op)) hit(a, fail('result of a retired handle reached a fiber'));
-    if (e.t === 'deliver' && e.pos >= closing(a)) a.lateDeliver = true;
+    if (e.t === 'deliver') deliverS11(a, e);
     if (e.t === 'violation' && e.kind === 'refusedAtClosing') a.refused = true;
   },
   end: (a, item) => closingIssuesOnlyCancels(a, item.journalOut)
-    ?? (a.lateDeliver && !a.refused ? fail('delivery after closing latched') : null),
+    ?? awaitedUnissued(a, item.journalOut) ?? lateS11(a),
 };
 
+const deliverS11 = (a, e) => {
+  if (a.rel.includes(e.op)) {
+    hit(a, fail('result of a retired handle reached a fiber'));
+  }
+  if (e.pos >= closing(a)) a.lateDeliver = true;
+};
+const lateS11 = (a) => (a.lateDeliver && !a.refused
+  ? fail('delivery after closing latched') : null);
+
+// Every issue is kept: whether it is an executor cancel is the journal
+// command's to say, at the end, not the trace's copy (review
+// mxv0g2vn-axsiar F6).
+const issueS11 = (a, e) => {
+  setFirst(a.issuedAt, e.cmdIdx, e.pos);
+  a.others.push({ pos: e.pos, idx: e.cmdIdx,
+    closing: e.pos >= closing(a) });
+};
+
+// A consumed notification whose command this attempt had not yet issued.
+const awaitedUnissued = (a, journal) => {
+  const unissued = (c) => {
+    const entry = journal.find((x) => x.idx === c.idx);
+    return entry?.e === 'notif'
+      && !(has(a.issuedAt, entry.of) && a.issuedAt[entry.of] < c.pos);
+  };
+  return a.cons11.some(unissued)
+    ? fail('race awaited a command this attempt had not issued') : null;
+};
+
+const isExecutorCancelCmd = (cmd) => cmd.c === 'cancelCall'
+  && cmd.by === 'executor';
 const closingIssuesOnlyCancels = (a, journal) => {
-  const bad = a.others.find((o) => (o.closing || o.pos > a.cut) && journalCmd(journal, o.idx)
-    && !(journalCmd(journal, o.idx).c === 'cancelCall' && journalCmd(journal, o.idx).by === 'executor'));
+  const notCancel = (o) => {
+    const cmd = journalCmd(journal, o.idx);
+    return !!cmd && !isExecutorCancelCmd(cmd);
+  };
+  const bad = a.others.find((o) => (o.closing || o.pos > a.cut)
+    && notCancel(o));
   return bad ? fail('command issued after closing latched', bad) : null;
 };
 
 // =====================================================================
-// S12: journal order. Kept: the last consumed index, the unmatched consumed
-// results of each operation (index and value), the last delivered index,
-// the released operations, the first cancel consumed as a cause, whether
-// the root's cancel interrupt has happened, and the deliveries before
-// closing (position and index), judged against the cancel at attemptEnd.
-
-const DROPPED_S12 = 'turn for a result whose fiber stopped awaiting it';
-const turnS12 = (a, e) => {
-  const journal = e.cause === 'journal';
-  a.turnCause = journal ? e.entryIdx ?? null : null;
-  const c = journal ? a.consumedRes?.[e.entryIdx] : null;
-  if (c && a.rel.includes(c.op)) hit(a, fail(DROPPED_S12));
-};
+// S12: journal order. Which consumed entry is a result, and of which
+// operation, is journalOut's to say (R15; de-21: the command a result
+// answers may be issued after it is consumed, or not at all), and so is
+// the value a delivery must match. So the monitor keeps, until the
+// attempt's end, the entries consumed, the journal turns, the deliveries
+// before closing (operation, value and the turn's entry), the first
+// release of each operation and the root's cancel interrupt, each with
+// the position the end's judgment needs; and it judges at once what the
+// trace alone settles: consume order and the deliveries never allowed.
 
 const S12 = {
-  mut: { release: ['rel'], consume: ['results:2', 'consumedRes'],
-    deliver: ['results', 'dels'] },
-  fresh: () => ({ lastIdx: null, results: {}, lastDel: null, rel: [],
-    firstCancel: null, rootCancel: null, dels: [], turnCause: null }),
+  mut: { release: ['relAt'] },
+  fresh: () => ({ lastIdx: null, rel: [], relAt: {}, rootCancel: null,
+    cons12: [], turns12: [], dels: [] }),
   event: (a, e, P) => {
-    if (e.t === 'release' && !a.rel.includes(e.op)) a.rel.push(e.op);
+    if (e.t === 'release') releaseS12(a, e);
     if (e.t === 'consume') consumeS12(a, e);
-    if (e.t === 'turn') turnS12(a, e);
-    const rootCancel = e.t === 'interrupt' && e.fiber === P.root
-      && e.cause === 'cancel';
-    if (rootCancel && a.rootCancel === null) a.rootCancel = e.pos;
+    if (e.t === 'turn' && e.cause === 'journal') {
+      a.turns12 = [...a.turns12, { pos: e.pos, idx: e.entryIdx }];
+    }
+    if (e.t === 'interrupt') interruptS12(a, e, P);
     if (e.t === 'deliver') deliverS12(a, e);
   },
-  end: (a, item) => journalValues(a, item.journalOut) ?? interruptOrder(a),
+  end: (a, item) => endS12(a, item.journalOut),
 };
 
-// A delivery's value against the journal's entry, which the stream shows
-// only at the attempt's end (the consumed entry was compared already).
-const journalValues = (a, journal) => {
-  const differs = (d) => !same(d.value,
-    journal.find((e) => e.idx === d.idx)?.value);
-  return a.dels.some(differs) ? fail(S12_MSG.value) : null;
+// The root's first cancel interrupt.
+const interruptS12 = (a, e, P) => {
+  const rootCancel = e.fiber === P.root && e.cause === 'cancel';
+  if (rootCancel && a.rootCancel === null) a.rootCancel = e.pos;
 };
 
-const interruptOrder = (a) => {
-  if (a.firstCancel === null || a.rootCancel === null) return null;
-  const bad = a.dels.find((d) => (d.idx < a.firstCancel)
-    !== (d.pos < a.rootCancel));
-  return bad ? fail('root interrupted out of journal order', bad) : null;
+const releaseS12 = (a, e) => {
+  if (!a.rel.includes(e.op)) a.rel = [...a.rel, e.op];
+  setFirst(a.relAt, e.op, e.pos);
 };
+
+const S12_ORDER = 'entries consumed out of journal order';
 
 const consumeS12 = (a, e) => {
-  if (a.lastIdx !== null && e.entryIdx <= a.lastIdx) pend(a, e.pos, fail('entries consumed out of journal order'));
+  if (a.lastIdx !== null && e.entryIdx <= a.lastIdx) {
+    pend(a, e.pos, fail(S12_ORDER));
+  }
   a.lastIdx = e.entryIdx;
-  const cls = classify(a, e.entry);
-  a.consumedRes ??= {};
-  if (cls.k === 'result') {
-    (a.results[cls.op] ??= []).push({ idx: e.entryIdx, value: e.entry.value });
-    a.consumedRes[e.entryIdx] = { op: cls.op, value: e.entry.value };
-  }
-  if (cls.k === 'cancel' && a.firstCancel === null && a.rootExit === null && a.freeze === null) {
-    a.firstCancel = e.entryIdx;
-  }
+  a.cons12 = [...a.cons12, { idx: e.entryIdx, pos: e.pos }];
+};
+
+// The end's judgment, in the predicate's order: a turn for a dropped
+// result, the deliveries against the results consumed, and the root's
+// cancel interrupt against the deliveries.
+const endS12 = (a, journal) => {
+  const kindOf = journalKinds(journal);
+  const cons = a.cons12.map((c) => ({ ...c, cls: kindOf(c.idx) }));
+  const matched = matchAllS12(a, cons);
+  return droppedS12(a, cons) ?? deliveredS12(matched, journal)
+    ?? interruptOrderS12(a, cons, matched);
+};
+
+// A journal turn whose cause is a result of an operation released before
+// the turn began.
+const droppedS12 = (a, cons) => {
+  const dropped = (t) => {
+    const c = cons.find((x) => x.idx === t.idx && x.pos < t.pos);
+    const op = c?.cls.k === 'result' ? c.cls.op : null;
+    return op !== null && has(a.relAt, op) && a.relAt[op] < t.pos;
+  };
+  return a.turns12.some(dropped)
+    ? fail('turn for a result whose fiber stopped awaiting it') : null;
+};
+
+// Each delivery before closing with the consumed result it takes: its
+// turn's cause when that is a result of the delivered operation, else the
+// latest consumed result of the operation that no earlier delivery took.
+const matchAllS12 = (a, cons) => {
+  const used = [];
+  const isResultOf = (d) => (c) => c.pos < d.pos && c.cls.k === 'result'
+    && c.cls.op === d.op;
+  const matchOne = (d) => {
+    const cause = d.turn === null ? null
+      : cons.find((c) => c.idx === d.turn && c.pos < d.pos) ?? null;
+    const fromTurn = cause && isResultOf(d)(cause) ? cause : null;
+    const found = fromTurn ?? [...cons].reverse()
+      .find((c) => isResultOf(d)(c) && !used.includes(c.idx)) ?? null;
+    if (found) used.push(found.idx);
+    return { ...d, idx: found?.idx ?? null };
+  };
+  return a.dels.map(matchOne);
+};
+
+const deliveredS12 = (matched, journal) => {
+  if (matched.some((d) => d.idx === null)) return fail(S12_MSG.unconsumed);
+  const differs = (d) => !same(d.value,
+    journal.find((e) => e.idx === d.idx)?.value);
+  if (matched.some(differs)) return fail(S12_MSG.value);
+  const backwards = (d, k) => k > 0 && d.idx < matched[k - 1].idx;
+  return matched.some(backwards) ? fail(S12_MSG.order) : null;
+};
+
+// The first cancel consumed as a cause (before the root's exit and the
+// freeze, or named by a journal turn) splits the deliveries: those of
+// earlier entries come before the root's cancel interrupt, the rest after.
+const interruptOrderS12 = (a, cons, matched) => {
+  const limit = Math.min(a.rootExit ?? Infinity, a.freeze ?? Infinity);
+  const named = (c) => a.turns12.some((t) => t.idx === c.idx);
+  const cancel = cons.find((c) => c.cls.k === 'cancel'
+    && (c.pos < limit || named(c)));
+  if (!cancel || a.rootCancel === null) return null;
+  const bad = matched.find((d) => (d.idx < cancel.idx)
+    !== (d.pos < a.rootCancel));
+  return bad ? fail('root interrupted out of journal order') : null;
 };
 
 const S12_MSG = {
@@ -1003,32 +1477,16 @@ const S12_MSG = {
   order: 'results delivered out of journal order',
 };
 
-// The consumed result a delivery takes: its turn's cause, else the latest
-// consumed result of the op that no earlier delivery took.
-const matchS12 = (a, e) => {
-  const fromTurn = a.turnCause !== null
-    && a.consumedRes?.[a.turnCause]?.op === e.op
-    ? { idx: a.turnCause, value: a.consumedRes[a.turnCause].value } : null;
-  const list = a.results[e.op] ?? [];
-  const match = fromTurn ?? list.at(-1) ?? null;
-  a.results[e.op] = list.filter((r) => r.idx !== match?.idx);
-  return match;
-};
-
+// A delivery: an id, a deadline completion and a result delivered after
+// its operation was released fail at once; one before closing is kept for
+// the end, with its turn's entry when the turn is a journal turn.
 const deliverS12 = (a, e) => {
   if (isId(e.value)) hit(a, fail(S12_MSG.id));
   if (e.op === 'deadline') hit(a, fail(S12_MSG.deadline));
   if (a.rel.includes(e.op)) hit(a, fail(S12_MSG.released));
-  const match = matchS12(a, e);
   if (e.pos >= closing(a)) return;
-  if (!match) { hit(a, fail(S12_MSG.unconsumed)); return; }
-  if (!same(e.value, match.value)) hit(a, fail(S12_MSG.value));
-  if (a.lastDel !== null && match.idx < a.lastDel) {
-    hit(a, fail(S12_MSG.order));
-  }
-  a.lastDel = match.idx;
-  // The value too: the journal's entry is compared at the end.
-  a.dels.push({ pos: e.pos, idx: match.idx, value: e.value });
+  const turn = a.seg?.cause === 'journal' ? a.seg.entryIdx : null;
+  a.dels = [...a.dels, { pos: e.pos, op: e.op, value: e.value, turn }];
 };
 
 // =====================================================================
@@ -1058,84 +1516,183 @@ const partFail = (off) => (part, a, pos, f) => {
 };
 
 // S13 with the parts in `off` removed (part1 to part4, sends, sdk, as the
-// predicate names them).
-const S13of = (off) => {
-  const bad = partFail(off);
-  return {
-    mut: { sdkIssue: ['sdkSignals'] },
-    fresh: () => ({ cancelIdx: [], sdkSignals: [], k1: null, k1Open: false,
-      k1Done: false, k1Frozen: false, k1ExitFirst: false, exitSeen: false,
-      cancelSeen: false, curK1: false, curLater: null, curSampled: false,
-      laterWork: false, later: [], named: [], consumedCancel: false }),
-    event: (a, e, P) => {
-      trackS13(a, e);
-      checkS13(bad, a, e, P);
-    },
-    end: (a, item) => (off.has('part1') ? null : k1Unanswered(a, item))
-      ?? sdkCancels(off, a, item.journalOut),
+// predicate names them). Which consumed entries are cancel signals is
+// journalOut's to say, as S13's predicate reads it (R15; de-21: the trace's
+// copy of an entry may be forged), and that decides which turn is K1 and
+// which are later cancels. So parts 1 to 3 and the sends part are judged
+// at the attempt's end, from what the monitor kept: the first consume of
+// each entry; each journal turn whose entry was consumed before it, with
+// the start and end of its work and the first event in that work that
+// handler code causes; the cancel interrupts; the first exit interrupt;
+// the first event naming each turn; and the issues. These positions are
+// kept only for the end's judgment and the cut. The parts are judged in
+// the predicate's order.
+const S13of = (off) => ({
+  mut: { sdkIssue: ['sdkSignals'], consume: ['cons13'],
+    ...Object.fromEntries(['deliver', 'interrupt', 'release', 'issue']
+      .map((t) => [t, ['named']])) },
+  fresh: () => ({ sdkSignals: [], cons13: {}, t13: [], cints: [],
+    exitAt: null, named: {}, iss13: [], absorbed: null }),
+  event: (a, e, P) => {
+    trackS13(a, e, P);
+    workS13(a, e);
+    absorbedS13(a, e);
+  },
+  end: (a, item, P) => endS13(off, a, item, P),
+});
+
+// What S13 notes of an event: the SDK's signals, the first consume of
+// each entry, the issues, the interrupts and the first event naming each
+// turn.
+const interruptS13 = (a, e, P) => {
+  if (e.cause === 'exit') a.exitAt ??= e.pos;
+  if (e.cause === 'cancel') {
+    a.cints = [...a.cints, { pos: e.pos, root: e.fiber === P.root }];
+  }
+};
+const TRACK13 = {
+  sdkIssue: (a, e) => {
+    if (!a.sdkSignals.includes(e.signalIdx)) a.sdkSignals.push(e.signalIdx);
+  },
+  consume: (a, e) => setFirst(a.cons13, e.entryIdx, e.pos),
+  issue: (a, e) => { a.iss13 = [...a.iss13, { idx: e.cmdIdx, pos: e.pos }]; },
+  interrupt: interruptS13,
+};
+
+const trackS13 = (a, e, P) => {
+  own(TRACK13, e.t)?.(a, e, P);
+  const ref = namedRef(e);
+  if (typeof ref === 'number') setFirst(a.named, ref, e.pos);
+};
+
+const setLast13 = (a, patch) => {
+  a.t13 = [...a.t13.slice(0, -1), { ...a.t13.at(-1), ...patch }];
+};
+
+// A turn's work runs from its first sample to the next consume or turn.
+// The record's work closes there, or notes its first event that handler
+// code causes; a journal turn whose entry was consumed before it opens a
+// record, since journalOut may make it a cancel turn.
+const WORK_ENDS = new Set(['consume', 'turn']);
+
+// The open work closes at a consume or turn; else its first loud event.
+const inWork13 = (a, e, r) => {
+  if (WORK_ENDS.has(e.t)) setLast13(a, { we: e.pos });
+  else if (r.loud === null && !inertS13(r.idx, e)) {
+    setLast13(a, { loud: e.pos });
+  }
+};
+
+// Whether a sample now is the first of record `r`'s turn: `r` is the open
+// turn's record and has no sample yet.
+const firstSampleOf = (a, r) => !!r && r.ws === null
+  && a.seg?.start === r.pos;
+
+const openRecord13 = (a, e) => {
+  if (e.cause !== 'journal' || !has(a.cons13, e.entryIdx)) return;
+  a.t13 = [...a.t13, { pos: e.pos, idx: e.entryIdx, ws: null, we: null,
+    loud: null }];
+};
+
+const workS13 = (a, e) => {
+  const r = a.t13.at(-1);
+  if (r && r.ws !== null && r.we === null) inWork13(a, e, r);
+  if (e.t === 'sample' && firstSampleOf(a, r)) setLast13(a, { ws: e.pos });
+  if (e.t === 'turn') openRecord13(a, e);
+};
+
+// Part 4's second half: what an event after the root's exit would take.
+const absorbedS13 = (a, e) => {
+  if (a.absorbed || a.rootExit === null || e.pos <= a.rootExit) return;
+  const why = absorbedKind(e);
+  if (why) a.absorbed = fail(S13_ABSORBED[why]);
+};
+
+// The cancel turns within the cut, in order, as journalOut makes them,
+// each with its work cut at end.at (null if it applied no sample).
+const cancelTurnsS13 = (a, journal) => {
+  const isCancel = (r) => journal.find((x) => x.idx === r.idx)?.e === 'cancel';
+  const work = (r) => (r.ws === null ? null
+    : { start: r.ws, end: Math.min(r.we ?? a.pos, a.cut + 1) });
+  const withWork = (r) => ({ ...r, work: work(r) });
+  return a.t13.filter((r) => r.pos <= a.cut && isCancel(r)).map(withWork);
+};
+
+const endS13 = (off, a, item, P) => {
+  const journal = item.journalOut;
+  const turns = cancelTurnsS13(a, journal);
+  const judge = {
+    part1: () => part1S13(a, turns[0]?.work ?? null, item.end),
+    part2: () => part2S13(a, turns),
+    part3: () => part3S13(turns),
+    sends: () => sendsS13(a, journal, P),
+    sdk: () => sdkPartS13(journal),
+    part4: () => onlyFirstSignal(a, journal) ?? a.absorbed,
   };
+  const step = (f, part) => f ?? (off.has(part) ? null : judge[part]());
+  return S13_ORDER.reduce(step, null);
+};
+const S13_ORDER = ['part1', 'part2', 'part3', 'sends', 'sdk', 'part4'];
+
+// Part 1: K1's work interrupts the root once, unless the attempt stops
+// there first; no cancel interrupt anywhere else, and none at all once a
+// child's exit interrupt shows the root's body ended.
+const part1S13 = (a, k1, end) => {
+  const all = a.cints.filter((x) => x.pos <= a.cut);
+  const exitFirst = a.exitAt !== null && a.exitAt < (k1?.start ?? Infinity);
+  const msg = all.map(cancelIntS13(a, k1, exitFirst)).find((m) => m !== null);
+  if (msg) return fail(msg);
+  if (!k1 || exitFirst || all.length) return null;
+  return stoppedInK1(a, k1, end) ? null
+    : fail('first cancel turn did not interrupt the root');
 };
 
-// What S13 notes of an event, failing nothing.
-const trackS13 = (a, e) => {
-  if (e.t === 'sdkIssue' && !a.sdkSignals.includes(e.signalIdx)) {
-    a.sdkSignals.push(e.signalIdx);
-  }
-  if (e.t === 'sample') sampleS13(a);
-  if (e.t === 'freeze' && a.k1Open) a.k1Frozen = true;
-  if (e.t === 'interrupt' && e.cause === 'exit') a.exitSeen = true;
+// The attempt stopped in K1's work: a freeze there, or a stopping end
+// while the work is still open at the cut.
+const stoppedInK1 = (a, k1, end) => frozenIn(a, k1.start, k1.end)
+  || (k1.end > a.cut && stopsAt(end));
+
+// Whether the attempt's freeze lies in [from, until).
+const frozenIn = (a, from, until) => a.freeze !== null
+  && a.freeze >= from && a.freeze < until;
+const outsideK1 = (k1, x) => !k1 || x.pos < k1.start || x.pos >= k1.end;
+
+// Part 1's verdict on the k-th cancel interrupt within the cut.
+const cancelIntS13 = (a, k1, exitFirst) => (x, k) => {
+  if (!x.root) return S13_MSG.notRoot;
+  if (outsideK1(k1, x)) return S13_MSG.outside;
+  if (frozenIn(a, k1.start, x.pos)) return S13_MSG.stopped;
+  if (exitFirst) return S13_MSG.ended;
+  return k > 0 ? S13_MSG.twice : null;
 };
 
-const checkS13 = (bad, a, e, P) => {
-  if (e.t === 'consume') consumeS13(bad, a, e);
-  if (e.t === 'turn') turnS13(bad, a, e);
-  if (e.t === 'interrupt' && e.cause === 'cancel') {
-    interruptS13(bad, a, e, P);
-  }
-  namedS13(bad, a, e);
-  if (a.laterWork && !inertS13(a, e)) {
-    bad('part3', a, e.pos, fail(LATER_MSG));
-  }
-  otherS13(bad, a, e, P);
+// Part 2: no event within the cut names a later cancel's turn, other than
+// its sample issue (namedRef leaves those out).
+const part2S13 = (a, turns) => {
+  const namedInCut = (r) => has(a.named, r.idx) && a.named[r.idx] <= a.cut;
+  return turns.slice(1).some(namedInCut) ? fail(LATER_MSG) : null;
 };
 
-const consumeS13 = (bad, a, e) => {
-  closeK1(bad, a, e.pos);
-  a.laterWork = false;
-  if (e.entry?.e !== 'cancel') return;
-  a.consumedCancel = true;
-  a.cancelIdx = [...a.cancelIdx, e.entryIdx];
+// Part 3: a later cancel's work holds only events handler code does not
+// cause.
+const part3S13 = (turns) => {
+  const loud = (r) => r.work !== null && r.loud !== null
+    && r.loud < r.work.end;
+  return turns.slice(1).some(loud) ? fail(LATER_MSG) : null;
 };
 
-// K1's work closes: with no cancel interrupt, and no exit interrupt before
-// it, the first cancel turn did not interrupt the root (part 1).
-const closeK1 = (bad, a, pos) => {
-  if (!a.k1Open) return;
-  a.k1Open = false;
-  a.k1Done = true;
-  if (!a.cancelSeen && !a.k1ExitFirst && !a.k1Frozen) {
-    bad('part1', a, pos, fail('first cancel turn did not interrupt the root'));
-  }
-};
-
-const turnS13 = (bad, a, e) => {
-  closeK1(bad, a, e.pos);
-  a.laterWork = false;
-  a.curSampled = false;
-  a.curK1 = false;
-  a.curLater = null;
-  if (!(e.cause === 'journal' && a.cancelIdx.includes(e.entryIdx))) return;
-  if (a.k1 === null) { a.k1 = e.entryIdx; a.curK1 = true; return; }
-  a.curLater = e.entryIdx;
-  a.later = addTo(a.later, e.entryIdx);
-  if (a.named.includes(e.entryIdx)) bad('part2', a, e.pos, fail(LATER_MSG));
-};
-
-const sampleS13 = (a) => {
-  if (a.curSampled) return;
-  a.curSampled = true;
-  if (a.curK1) { a.k1Open = true; a.k1ExitFirst = a.exitSeen; }
-  if (a.curLater !== null) a.laterWork = true;
+// Calls issued after the first cancel signal was consumed are sends.
+const sendsS13 = (a, journal, P) => {
+  const isCancel = ([idx]) =>
+    journal.find((x) => x.idx === Number(idx))?.e === 'cancel';
+  const from = Math.min(...Object.entries(a.cons13).filter(isCancel)
+    .map(([, pos]) => pos));
+  const plainCall = (i) => {
+    const cmd = journalCmd(journal, i.idx);
+    return i.pos > from && cmd?.c === 'call'
+      && own(P.ops, cmd.op)?.s === 'call';
+  };
+  return a.iss13.some(plainCall) ? fail(S13_ABSORBED.plainCall) : null;
 };
 
 const S13_MSG = {
@@ -1146,41 +1703,19 @@ const S13_MSG = {
   twice: 'root interrupted by cancellation twice',
 };
 
-// Part 1's verdict on a cancel interrupt; a freeze in K1's work before it
-// leaves none allowed (F6).
-const cancelIntMsg = (a, e, P) => {
-  if (e.fiber !== P.root) return S13_MSG.notRoot;
-  if (!a.k1Open) return S13_MSG.outside;
-  if (a.k1Frozen) return S13_MSG.stopped;
-  if (a.k1ExitFirst) return S13_MSG.ended;
-  return a.cancelSeen ? S13_MSG.twice : null;
-};
-
-const interruptS13 = (bad, a, e, P) => {
-  const msg = cancelIntMsg(a, e, P);
-  a.cancelSeen = true;
-  if (msg) bad('part1', a, e.pos, fail(msg));
-};
-
-// Part 2: an event naming a later cancel's turn, other than its sample.
+// The turn an event names, other than a sample's issue (part 2).
 const TURN_NAMED = new Set(['deliver', 'interrupt', 'release']);
 const namedRef = (e) => {
   if (e.t === 'issue') return e.cause?.by === 'sample' ? null : e.cause?.turn;
   return TURN_NAMED.has(e.t) ? e.turn : null;
 };
 
-const namedS13 = (bad, a, e) => {
-  const ref = namedRef(e);
-  if (typeof ref !== 'number') return;
-  a.named = addTo(a.named, ref);
-  if (a.later.includes(ref)) bad('part2', a, e.pos, fail(LATER_MSG));
-};
-
-// Part 3: what a later cancel's work may hold.
-const inertS13 = (a, e) => S13_INERT.has(e.t)
+// Part 3: what the work of the turn for entry `idx` may hold, were it a
+// later cancel's.
+const inertS13 = (idx, e) => S13_INERT.has(e.t)
   || (e.t === 'abort' && e.cause === 'ended')
   || (e.t === 'violation' && e.kind === 'overflow')
-  || (e.t === 'sdkIssue' && e.signalIdx !== a.curLater);
+  || (e.t === 'sdkIssue' && e.signalIdx !== idx);
 
 // Calls after a cancel are sends; after the root's exit nothing is taken.
 const S13_ABSORBED = {
@@ -1197,22 +1732,6 @@ const absorbedKind = (e) => {
   return e.t === 'interrupt' && e.cause === 'cancel' ? 'interrupt' : null;
 };
 
-const otherS13 = (bad, a, e, P) => {
-  const plainCall = e.t === 'issue' && e.cmd?.c === 'call'
-    && own(P.ops, e.cmd.op)?.s === 'call';
-  if (plainCall && a.consumedCancel) {
-    bad('sends', a, null, fail(S13_ABSORBED.plainCall));
-  }
-  if (a.rootExit === null || e.pos <= a.rootExit) return;
-  const why = absorbedKind(e);
-  if (why) bad('part4', a, null, fail(S13_ABSORBED[why]));
-};
-
-// K1's work open at the end: unanswered unless the attempt stops there.
-const k1Unanswered = (a, item) => (a.k1Open && !a.cancelSeen
-  && !a.k1ExitFirst && !a.k1Frozen && !stopsAt(item.end)
-  ? fail('first cancel turn did not interrupt the root') : null);
-
 // Each SDK cancel must target a call, and every sdkIssue of the attempt must
 // name the journal's first cancel entry, the only signal that may make the
 // SDK cancel anything.
@@ -1220,10 +1739,12 @@ const notACall = (journal) => (e) => e.e === 'cmd'
   && e.cmd.c === 'cancelCall' && e.cmd.by === 'sdk'
   && journalCmd(journal, e.cmd.target)?.c !== 'call';
 
-const sdkCancels = (off, a, journal) => {
-  const bad = off.has('sdk') ? null : journal.find(notACall(journal));
-  if (bad) return fail('SDK cancelled something that is not a call', bad);
-  if (off.has('part4')) return null;
+const sdkPartS13 = (journal) => {
+  const bad = journal.find(notACall(journal));
+  return bad ? fail('SDK cancelled something that is not a call', bad) : null;
+};
+
+const onlyFirstSignal = (a, journal) => {
   const first = journal.find((e) => e.e === 'cancel')?.idx;
   const later = a.sdkSignals.find((idx) => idx !== first);
   return later === undefined ? null
@@ -1272,33 +1793,65 @@ const keyOk = (s) => {
   return cut >= 1 && s.key.slice(cut + 1) === String(s.n);
 };
 
+const CALL_NOT_SEND =
+  'call issued after a cancel signal was consumed is not a send';
+
+// Whether a consumed entry is a cancel, and whether an issue is a call,
+// is journalOut's to say, as the predicate reads them (review
+// mxv0g2vn-axsiar, R17: the trace's copy may differ); so the consumes and
+// issues are kept by journal index and position (R15) to the end.
 const S14b = {
   x0: () => ({ keys: {}, ids: [] }),
-  fresh: () => ({ consumedCancel: false }),
-  event: (a, e, P) => {
-    if (e.t === 'consume' && e.entry?.e === 'cancel') a.consumedCancel = true;
-    if (e.t === 'issue' && a.consumedCancel && P.ops[e.cmd?.op]?.s === 'call' && e.cmd.c === 'call') {
-      hit(a, fail('call issued after a cancel signal was consumed is not a send'));
-    }
+  fresh: () => ({ cons14b: [], iss14b: [] }),
+  event: (a, e) => {
+    const at = { idx: e.cmdIdx ?? e.entryIdx, pos: e.pos };
+    if (e.t === 'consume') a.cons14b = [...a.cons14b, at];
+    if (e.t === 'issue') a.iss14b = [...a.iss14b, at];
   },
-  end: (a, item, P, x) => {
-    const sends = sendChecks(item.journalOut);
-    const bad = sends.find((s) => !keyOk(s));
-    if (bad) return fail('send key is not <invocation id>:<n>', bad);
-    for (const s of sends) {
-      if (s.key in x.keys && x.keys[s.key] !== s.idx) return fail('two sends share a key', s);
-      x.keys[s.key] = s.idx;
-      const id = s.key.slice(0, s.key.lastIndexOf(':'));
-      if (!x.ids.includes(id)) x.ids.push(id);
-    }
-    return x.ids.length > 1 ? fail('send keys name different invocation ids') : null;
-  },
+  end: (a, item, P, x) => callAfterCancel(a, item.journalOut, P)
+    ?? sendKeysS14b(item, x),
   final: (x, item) => {
-    const bad = (item.children ?? []).find((c) => c.kind === 'send'
-      && Object.entries(x.keys).some(([k, idx]) => idx === c.viaCmd && k !== c.key));
+    const bad = (item.children ?? []).find(childKeyDiffers(x));
     return bad ? fail('child key differs from its send', bad) : null;
   },
 };
+
+// A call issued after the first consume of a cancel entry.
+const callAfterCancel = (a, journal, P) => {
+  const entryAt = (idx) => journal.find((x) => x.idx === idx);
+  const cancels = a.cons14b.filter((c) => entryAt(c.idx)?.e === 'cancel');
+  const from = Math.min(...cancels.map((c) => c.pos));
+  const isCall = (i) => {
+    const cmd = journalCmd(journal, i.idx);
+    return cmd?.c === 'call' && own(P.ops, cmd.op)?.s === 'call';
+  };
+  const bad = a.iss14b.find((i) => i.pos > from && isCall(i));
+  return bad ? fail(CALL_NOT_SEND) : null;
+};
+
+// The sends' keys: well formed, one per send, one invocation id.
+const sendKeysS14b = (item, x) => {
+  const sends = sendChecks(item.journalOut);
+  const bad = sends.find((s) => !keyOk(s));
+  if (bad) return fail('send key is not <invocation id>:<n>', bad);
+  const shared = sends.find(keySeenS14b(x));
+  if (shared) return fail('two sends share a key', shared);
+  return x.ids.length > 1 ? fail('send keys name different invocation ids')
+    : null;
+};
+
+// Notes send `s`'s key and invocation id across attempts; true if another
+// send already has its key, which stops the notes there.
+const keySeenS14b = (x) => (s) => {
+  if (has(x.keys, s.key) && x.keys[s.key] !== s.idx) return true;
+  setAt(x.keys, s.key, s.idx);
+  const id = s.key.slice(0, s.key.lastIndexOf(':'));
+  if (!x.ids.includes(id)) x.ids.push(id);
+  return false;
+};
+const childKeyDiffers = (x) => (c) => c.kind === 'send'
+  && Object.entries(x.keys).some(([k, idx]) => idx === c.viaCmd
+    && k !== c.key);
 
 // =====================================================================
 // S14d: a compensation's outcome reaches its finalizer; the child is never
@@ -1325,34 +1878,87 @@ const trackK1 = (a, e) => {
   if (e.t === 'sample' && a.inK1) a.k1Started = true;
 };
 
-// S14(d)'s four clauses (approved design §2.1). Kept per compensation:
-// its index, key, op and owner (the fiber that issued it), its attach's
-// index, and once its attach's result R is consumed, R's index and value
-// and where what shows R reached F or why not first came: R consumed; R
-// delivered in its turn; a turn named R, its sample applied, its work
-// closed, a delivery in that work; a journal turn above R begun after R,
-// and one before the root's exit; F's releases of o (before R or below R,
-// and after the exit); and whether R was consumed frozen. Those are trace
-// positions, the frame's cut bookkeeping (ruling 9): the end counts only
-// what came within the cut, as the predicate reads only that far (F4).
-// Also the samples issued and not yet applied, and the open turn's entry.
-const S14D_CLOSE = new Set(['consume', 'turn']);
-const updComps = (a, pick, change) => {
-  a.comps = a.comps.map((c) => (pick(c) ? { ...c, ...change(c) } : c));
-};
-// A position noted once: the first time a fact held.
-const firstAt = (was, pos) => was ?? pos;
-const within = (pos, cut) => pos !== null && pos <= cut;
-const rWorkOpen = (c) => c.rSampleAt !== null && c.rCloseAt === null;
-
-const S14D_STEPS = { turn: (a, e) => turnS14d(a, e),
-  issue: (a, e) => issueS14d(a, e), sample: (a, e) => sampleS14d(a, e),
-  consume: (a, e) => consumeS14d(a, e), deliver: (a, e) => deliverS14d(a, e),
-  release: (a, e) => releaseS14d(a, e) };
+// S14(d)'s four clauses (approved design §2.1), judged at the attempt's
+// end from what the monitor kept (see S14dOf). Every fact read there is
+// counted only if it came within the cut, as the predicate reads only
+// that far (F4).
 const LOST_MSG = 'finalizer did not receive the child outcome';
 
 const attachedTwice = (journal, c) => journal.filter((e) => e.e === 'cmd'
-  && e.cmd.c === 'attach' && e.cmd.target === c.key).length > 1;
+  && e.cmd.c === 'attach' && e.cmd.target === c?.key).length > 1;
+
+// First positions, replaced rather than written in place.
+const firstIn = (table, k, v) => (has(table, k) ? table
+  : { ...table, [k]: v });
+
+const trackS14d = (a, e) => {
+  if (e.t === 'issue') {
+    const was = own(a.iss14, e.cmdIdx);
+    a.iss14 = { ...a.iss14, [e.cmdIdx]: { pos: was?.pos ?? e.pos,
+      fiber: was ? was.fiber : e.fiber, last: e.pos } };
+  }
+  if (e.t === 'consume') a.cons14 = firstIn(a.cons14, e.entryIdx, e.pos);
+  if (e.t === 'sample') a.app14 = firstIn(a.app14, e.cmdIdx, e.pos);
+  if (e.t === 'release') {
+    a.rel14 = [...a.rel14,
+      { fiber: e.fiber, op: e.op, turn: e.turn, pos: e.pos }];
+  }
+  if (e.t === 'deliver' && typeof e.turn === 'number') {
+    a.dels14 = [...a.dels14, { turn: e.turn, fiber: e.fiber, op: e.op,
+      value: e.value, pos: e.pos }];
+  }
+};
+
+const setLast14 = (a, patch) => {
+  a.t14 = [...a.t14.slice(0, -1), { ...a.t14.at(-1), ...patch }];
+};
+
+// Each journal turn, with whether its entry was consumed before it, and
+// its work: from its first sample to the next consume or turn, with the
+// first delivery in it.
+// The open work closes at a consume or turn; else its first delivery.
+const inWork14 = (a, e, r) => {
+  if (WORK_ENDS.has(e.t)) setLast14(a, { we: e.pos });
+  else if (e.t === 'deliver' && r.del === null) setLast14(a, { del: e.pos });
+};
+
+const openRecord14 = (a, e) => {
+  if (e.cause !== 'journal') return;
+  a.t14 = [...a.t14, { pos: e.pos, idx: e.entryIdx,
+    consumed: has(a.cons14, e.entryIdx), ws: null, we: null, del: null }];
+};
+
+const workS14d = (a, e) => {
+  const r = a.t14.at(-1);
+  if (r && r.ws !== null && r.we === null) inWork14(a, e, r);
+  if (e.t === 'sample' && firstSampleOf(a, r)) setLast14(a, { ws: e.pos });
+  if (e.t === 'turn') openRecord14(a, e);
+};
+
+// The compensations: sends, as journalOut has them, issued from K1's
+// work on, K1 being the first journal turn whose entry, consumed before
+// it, journalOut makes a cancel.
+const compsS14d = (a, journal) => {
+  const k1 = a.t14.find((t) => t.consumed
+    && journal.find((x) => x.idx === t.idx)?.e === 'cancel');
+  const from = k1?.ws ?? Infinity;
+  const isComp = (i) => journalCmd(journal, i)?.c === 'send'
+    && a.iss14[i].last >= from;
+  return Object.keys(a.iss14).map(Number).filter(isComp);
+};
+
+// Compensation `idx` with its op, owner, and its attach's result R (as
+// journalOut has them), if the race consumed R within the cut; else null.
+const resultS14d = (a, journal) => (idx) => {
+  const send = journalCmd(journal, idx);
+  const attach = journal.find((e) => e.e === 'cmd' && e.cmd.c === 'attach'
+    && e.cmd.target === send.key);
+  const R = attach && journal.find((e) => e.e === 'notif'
+    && e.of === attach.idx && !isId(e.value));
+  const q = R && has(a.cons14, R.idx) ? a.cons14[R.idx] : Infinity;
+  return q <= a.cut ? { op: send.op, owner: a.iss14[idx].fiber, R, q }
+    : null;
+};
 
 // The attempt's verdict, with the parts in `off` removed (twice, lost).
 const endS14d = (off) => (a, item, P, x) => {
@@ -1360,26 +1966,34 @@ const endS14d = (off) => (a, item, P, x) => {
   x.targets.push(...journal.filter((e) => e.e === 'cmd'
     && e.cmd.c === 'cancelCall').map((e) => e.cmd.target));
   if (a.endKind === 'killed') x.killed = true;
-  x.comps.push(...a.comps.map((c) => c.idx));
-  const twice = !off.has('twice')
-    && a.comps.find((c) => attachedTwice(journal, c));
-  if (twice) return fail('compensation attached twice', twice);
-  const lost = !off.has('lost') && a.comps.find((c) => c.R !== null
-    && within(c.q, a.cut) && !reachedS14d(a, c, item, P));
-  return lost ? fail(LOST_MSG, { R: lost.R }) : null;
+  const comps = compsS14d(a, journal);
+  x.comps.push(...comps);
+  const twice = !off.has('twice') && comps.some((idx) =>
+    attachedTwice(journal, journalCmd(journal, idx)));
+  if (twice) return fail('compensation attached twice');
+  const lost = !off.has('lost') && comps.map(resultS14d(a, journal))
+    .find((c) => c !== null && !reachedEnd(a, c, item, P));
+  return lost ? fail(LOST_MSG, { R: lost.R.idx }) : null;
 };
 
-// S14(d) with the parts in `off` removed.
+// S14(d) with the parts in `off` removed. Which sends are compensations
+// (K1 is the first journal turn whose consumed entry journalOut makes a
+// cancel), which attach is a send's and which entry is the attach's
+// result R are journalOut's to say, as S14(d)'s predicate reads them, and
+// the trace may show R's delivery, a release or a turn before R is known
+// (R15; de-21). So the monitor keeps, by journal index or position, what
+// the end needs to judge each compensation: each command's first issue
+// (position and fiber) and last issue position, each entry's first
+// consume, each journal turn with its work (start, end and first
+// delivery), the releases, the deliveries that name a turn, and each
+// sample's first apply.
 const S14dOf = (off) => ({
   x0: () => ({ comps: [], targets: [], killed: false }),
-  fresh: () => ({ ...K1_FRESH(), comps: [], pendingSamples: [],
-    curEntry: null, curSampled: false }),
+  fresh: () => ({ iss14: {}, cons14: {}, t14: [], rel14: [], dels14: [],
+    app14: {} }),
   event: (a, e) => {
-    trackK1(a, e);
-    if (S14D_CLOSE.has(e.t)) {
-      updComps(a, rWorkOpen, () => ({ rCloseAt: e.pos }));
-    }
-    own(S14D_STEPS, e.t)?.(a, e);
+    trackS14d(a, e);
+    workS14d(a, e);
   },
   end: endS14d(off),
   final: (x, item) => {
@@ -1393,108 +2007,67 @@ const S14dOf = (off) => ({
   },
 });
 
-const turnS14d = (a, e) => {
-  a.curEntry = e.cause === 'journal' ? e.entryIdx ?? null : null;
-  a.curSampled = false;
-  if (a.curEntry === null) return;
-  const entry = a.curEntry;
-  const beforeExit = a.rootExit === null ? e.pos : null;
-  updComps(a, (c) => c.R === entry, (c) => ({
-    rTurnAt: firstAt(c.rTurnAt, e.pos) }));
-  updComps(a, (c) => c.R !== null && entry > c.R, (c) => ({
-    aboveAt: firstAt(c.aboveAt, e.pos),
-    aboveBeforeExitAt: firstAt(c.aboveBeforeExitAt, beforeExit) }));
-};
-
-// A compensation as first seen: nothing yet known of its result.
-const newComp = (e) => ({ idx: e.cmdIdx, key: e.cmd.key, op: e.cmd.op,
-  owner: e.fiber, attach: null, R: null, value: null, q: null,
-  afterFreeze: false, rTurnAt: null, rSampleAt: null, rCloseAt: null,
-  rDelAt: null, rDeliveredAt: null, aboveAt: null, aboveBeforeExitAt: null,
-  relEarlyAt: null, relLateAt: null });
-
-const issueS14d = (a, e) => {
-  if (e.cmd?.c === 'run' && e.cmd.op === 'sample') {
-    a.pendingSamples = addTo(a.pendingSamples, e.cmdIdx);
-  }
-  if (e.cmd?.c === 'send' && a.k1Started) a.comps = [...a.comps, newComp(e)];
-  if (e.cmd?.c !== 'attach') return;
-  updComps(a, (c) => c.key === e.cmd.target && c.attach === null,
-    () => ({ attach: e.cmdIdx }));
-};
-
-const sampleS14d = (a, e) => {
-  a.pendingSamples = a.pendingSamples.filter((i) => i !== e.cmdIdx);
-  if (a.curSampled) return;
-  a.curSampled = true;
-  updComps(a, (c) => c.R !== null && c.R === a.curEntry
-    && c.rSampleAt === null, () => ({ rSampleAt: e.pos }));
-};
-
-const consumeS14d = (a, e) => {
-  if (e.entry?.e !== 'notif' || isId(e.entry.value)) return;
-  const frozen = a.freeze !== null;
-  updComps(a, (c) => c.R === null && c.attach === e.entry.of,
-    () => ({ R: e.entryIdx, value: e.entry.value, q: e.pos,
-      afterFreeze: frozen }));
-};
-
-const deliverS14d = (a, e) => {
-  updComps(a, rWorkOpen, (c) => ({ rDelAt: firstAt(c.rDelAt, e.pos) }));
-  updComps(a, (c) => c.R !== null && e.turn === c.R && e.fiber === c.owner
-    && e.op === c.op && same(e.value, c.value),
-  (c) => ({ rDeliveredAt: firstAt(c.rDeliveredAt, e.pos) }));
-};
-
-// F's release of o: before the root's exit, it excuses R if it names a
-// turn below R or comes before R reached the queue (clause 2); after the
-// exit, at closing (clause 3).
-const releaseS14d = (a, e) => {
-  const below = (c) => typeof e.turn === 'number' && e.turn < c.R;
-  const early = (c) => c.R === null || below(c);
-  const mine = (c) => c.owner === e.fiber && c.op === e.op;
-  if (a.rootExit !== null) {
-    updComps(a, mine, (c) => ({ relLateAt: firstAt(c.relLateAt, e.pos) }));
-    return;
-  }
-  updComps(a, (c) => mine(c) && early(c),
-    (c) => ({ relEarlyAt: firstAt(c.relEarlyAt, e.pos) }));
-};
-
 const CUT_ENDS = ['crashed', 'killed', 'ended', 'retry', 'suspended'];
 
-// Whether the attempt stopped in R's work, within the cut: a freeze
-// there, or a stopping end while it is still open at the cut.
-const stoppedInR = (a, c, item) => {
-  const end = Math.min(c.rCloseAt ?? Infinity, a.cut + 1);
-  const frozen = a.freeze !== null && a.freeze >= c.rSampleAt
-    && a.freeze < end;
-  return frozen || (end > a.cut && stopsAt(item.end));
+// The facts within the cut that the clauses read: R's turn, journal turns
+// above R begun after R's consume and before `until`, and F's releases
+// of o.
+const turnForR = (a, c) => a.t14.find((t) => t.idx === c.R.idx
+  && t.pos <= a.cut) ?? null;
+const turnsAbove = (a, c, until) => a.t14.some((t) => t.idx > c.R.idx
+  && t.pos > c.q && t.pos < until && t.pos <= a.cut);
+const releasesOf14 = (a, c) => a.rel14.filter((r) => r.pos <= a.cut
+  && r.fiber === c.owner && r.op === c.op);
+
+// Clause 1: R delivered in its turn, to F, as o, with R's value.
+const deliveredR = (a, c) => a.dels14.some((d) => d.pos <= a.cut
+  && d.turn === c.R.idx && d.fiber === c.owner && d.op === c.op
+  && same(d.value, c.R.value));
+
+// Clause 2: no turn for R, and F released o before the root's exit,
+// naming a turn below R or before R reached the queue.
+const releasedFirst = (a, c, exit) => !turnForR(a, c)
+  && releasesOf14(a, c).some((r) => r.pos < exit
+    && ((typeof r.turn === 'number' && r.turn < c.R.idx) || r.pos < c.q));
+
+// Clause 3: F is a daemon, R was still queued at the root's exit, and
+// closing released o.
+const queuedAtExit = (a, c, P, exit) => own(P.daemon, c.owner) === true
+  && !turnForR(a, c) && !turnsAbove(a, c, exit)
+  && releasesOf14(a, c).some((r) => r.pos > exit);
+
+// A sample issued within the cut and not applied within it.
+const samplePending = (a, journal) => Object.keys(a.iss14).map(Number)
+  .some((i) => journalCmd(journal, i)?.op === 'sample'
+    && a.iss14[i].pos <= a.cut && !(has(a.app14, i) && a.app14[i] <= a.cut));
+
+// Clause 4's reasons R was not delivered (ruling 10 for a missing turn):
+// R's turn had no work, or its work, cut at end.at, held no delivery and
+// the attempt stopped there.
+const undeliveredR = (a, c, item) => {
+  if (item.end.kind === 'suspended') {
+    return samplePending(a, item.journalOut);
+  }
+  const t = turnForR(a, c);
+  if (!t || t.ws === null) return true;
+  const end = Math.min(t.we ?? a.pos, a.cut + 1);
+  const quiet = !(t.del !== null && t.del < end);
+  return quiet && (frozenIn(a, t.ws, end)
+    || (end > a.cut && stopsAt(item.end)));
 };
 
-// Clause 4's reasons R was not delivered (ruling 10 for a missing turn).
-const undeliveredS14d = (a, c, item) => {
-  if (item.end.kind === 'suspended') return a.pendingSamples.length > 0;
-  if (!within(c.rSampleAt, a.cut)) return true;
-  return !within(c.rDelAt, a.cut) && stoppedInR(a, c, item);
-};
-
-// Clause 2, released first; clause 3, queued at the root's exit and
-// released at closing; each with no turn for R within the cut.
-const releasedS14d = (a, c, P) => {
-  if (within(c.rTurnAt, a.cut)) return false;
-  const daemon = own(P.daemon, c.owner) === true;
-  return within(c.relEarlyAt, a.cut) || (daemon
-    && !within(c.aboveBeforeExitAt, a.cut) && within(c.relLateAt, a.cut));
-};
+// Clause 4: the attempt ends with no root exit, cut before R could be
+// delivered (R consumed in the freeze, or not yet delivered).
+const cutBeforeR = (a, c, item) => a.rootExit === null
+  && CUT_ENDS.includes(item.end.kind) && !turnsAbove(a, c, Infinity)
+  && (c.q > (a.freeze ?? Infinity) || undeliveredR(a, c, item));
 
 // Clause 1, delivered; clauses 2 and 3, released; clause 4, cut before
-// delivery. Each reads only what came within the cut (F4).
-const reachedS14d = (a, c, item, P) => {
-  const cut = a.rootExit === null && CUT_ENDS.includes(item.end.kind);
-  return within(c.rDeliveredAt, a.cut) || releasedS14d(a, c, P)
-    || (cut && !within(c.aboveAt, a.cut)
-      && (c.afterFreeze || undeliveredS14d(a, c, item)));
+// delivery.
+const reachedEnd = (a, c, item, P) => {
+  const exit = a.rootExit ?? Infinity;
+  return deliveredR(a, c) || releasedFirst(a, c, exit)
+    || queuedAtExit(a, c, P, exit) || cutBeforeR(a, c, item);
 };
 
 // =====================================================================
@@ -1504,90 +2077,22 @@ const reachedS14d = (a, c, item, P) => {
 // once its id is recorded (consumed outside the freeze), in an exact
 // window (F2): released before its id, as the next event after the id's
 // consume but `done`s; released after it, within the release's work (to
-// the next consume or turn). Kept, all by journal index: each call and
-// send issued (op, kind, key, compensation), each attach's send, the ids
-// seen and recorded, the calls completed, released by their owner and
-// cancelled, the id whose cancel the next event owes, the releases whose
-// cancel the open work owes (sorted), the ops cancelled, and the turns of
+// the next consume or turn).
+//
+// Which command each issue is, and which consumed entry is an id or a
+// result and of what, is journalOut's to say, as the predicate reads them:
+// an issue's own `cmd` may differ from the journal (review
+// mxv0g2vn-axsiar F4, F6), and journalOut comes only at the attempt's
+// end. So the monitor keeps the facts and judges them there (R15 allows
+// the positions, judged against journalOut and the cut). Kept: each issue
+// by journal index and position, with whether K1's work had begun; the
+// first consume of each entry, with the next event but `done`s after it;
+// each operation's first release by its owner, with the consume or turn
+// that closes its work; each operation's last delivery; and the turns of
 // 409 deliveries and of cancel interrupts.
 const NOT_CANCELLED = "interrupted fiber's call not cancelled";
 const CONFLICT = "a child's 409 became a cancellation";
-
-const isExecutorCancel = (e) => e.t === 'issue'
-  && e.cmd?.c === 'cancelCall' && e.cmd.by === 'executor';
-
-// Only the journal's first id notification of a call records it (review
-// F1). Where journalIn and the ids consumed so far do not settle whether
-// a consumed id is that one, what it owes is held as a condition on the
-// journal's first id of `of`: a failure that holds if that id is among
-// `ks` (`when` "in") or is not ("out"), judged at the end. Its position is
-// kept to judge it against the cut (rulings 9 and R28). Every failure
-// with a position goes to the same list, with no condition (`c` null), so
-// the end reports the earliest that holds, as the predicate does.
-const condS15 = (off) => (part, a, pos, f, c = null) => {
-  if (off.has(part)) return;
-  a.condS15 = [...a.condS15, { pos, f, of: c?.of ?? null, ks: c?.ks ?? null,
-    when: c?.when ?? null }];
-};
-const holdsS15 = (journal) => (c) => c.ks === null
-  || c.ks.includes(firstIdIn(journal, c.of)) === (c.when === 'in');
-// A failure: at once with no position, else held to the end.
-const badS15 = (off) => (part, a, pos, f) => (pos === null
-  ? partFail(off)(part, a, pos, f) : condS15(off)(part, a, pos, f));
-
-// Whether id entry `k` of command `of` is the journal's first: true or
-// false where journalIn and the ids consumed so far settle it, else null.
-// journalIn is a prefix of the journal, holding every entry below its
-// length.
-const firstS15 = (a, of, k) => {
-  if ((a.idAll[of] ?? []).some((x) => x < k)) return false;
-  if (of in a.idJin) return a.idJin[of] === k;
-  return k < a.jinLen ? true : null;
-};
-
-// The ids that record `idx` if one proves first: null when it is
-// recorded already, [] when nothing records it.
-const recordKs = (a, idx) => (a.recorded.includes(idx) ? null
-  : a.idCand[idx] ?? []);
-
-// The id's cancel is the next event but `done`s: this event meets it, a
-// freeze excuses it, anything else misses it. Returns the obligation met,
-// with the ids it was conditional on, or null.
-const idNextS15 = (S, a, e) => {
-  if (a.idOwed === null || e.t === 'done') return null;
-  const ob = { idx: a.idOwed, ks: a.idOwedKs };
-  a.idOwed = null;
-  a.idOwedKs = null;
-  if (isExecutorCancel(e) && e.cmd.target === ob.idx) return ob;
-  if (e.t === 'freeze') return null;
-  const f = fail(NOT_CANCELLED, { idx: ob.idx });
-  if (ob.ks) S.cond('owed', a, e.pos, f, { of: ob.idx, ks: ob.ks, when: 'in' });
-  else S.bad('owed', a, e.pos, f);
-  return null;
-};
-
-// A consume or turn closes the work: a release's cancel still owed there
-// is missed; a freeze in the work excuses it.
-const workS15 = (S, a, e) => {
-  if (e.t === 'freeze') { a.relOwed = []; a.relKs = {}; }
-  if (e.t !== 'consume' && e.t !== 'turn') return;
-  const sure = a.relOwed.filter((i) => !(i in a.relKs));
-  if (sure.length) {
-    S.bad('owed', a, e.pos, fail(NOT_CANCELLED, { idx: sure[0] }));
-  }
-  Object.keys(a.relKs).forEach((i) => S.cond('owed', a, e.pos,
-    fail(NOT_CANCELLED, { idx: Number(i) }),
-    { of: Number(i), ks: a.relKs[i], when: 'in' }));
-  a.relOwed = [];
-  a.relKs = {};
-};
-
-// Whether the call or send `idx` owes a cancel now, its id recorded (or
-// perhaps recorded) and released by its owner.
-const owesS15 = (a, idx) => a.released.includes(idx)
-  && recordKs(a, idx)?.length !== 0 && !a.calls[idx].comp
-  && !a.completed.includes(idx);
-
+const REACHED = "a cancelled call's result reached a fiber";
 const UNOWED = {
   nonCall: 'executor cancelled a non-call',
   comp: 'executor cancelled a compensation',
@@ -1595,180 +2100,208 @@ const UNOWED = {
   other: 'executor cancelled a call of a fiber it did not interrupt',
 };
 
-const cancelReasonS15 = (a, t) => {
-  if (!(t in a.calls)) return UNOWED.nonCall;
-  if (a.calls[t].comp) return UNOWED.comp;
-  return a.completed.includes(t) ? UNOWED.done : UNOWED.other;
+// A table with own entry `k` set to `v`, as a new table.
+const withEntry = (table, k, v) => {
+  const out = { ...table };
+  setAt(out, k, v);
+  return out;
 };
 
-// The release obligation a cancel of `t` meets in this work, if any,
-// with the ids it was conditional on; it is taken off the open list.
-const releaseMet = (a, t) => {
-  if (!a.relOwed.includes(t)) return null;
-  const ob = { idx: t, ks: a.relKs[t] ?? null };
-  a.relOwed = a.relOwed.filter((i) => i !== t);
-  if (t in a.relKs) {
-    a.relKs = Object.fromEntries(Object.entries(a.relKs)
-      .filter(([i]) => Number(i) !== t));
+// The consumes still waiting for the next event but `done`s, and the
+// releases whose work is still open, filled by event `e`.
+const isWorkEnd = (e) => e.t === 'consume' || e.t === 'turn';
+const fillS15 = (a, e) => {
+  const fillNext = (c) => (c.next === null
+    ? { ...c, next: { pos: e.pos, t: e.t } } : c);
+  if (e.t !== 'done') a.cons15 = a.cons15.map(fillNext);
+  if (!isWorkEnd(e)) return;
+  const close = ([op, r]) => [op, r.until === null ? { ...r, until: e.pos }
+    : r];
+  a.rel15 = Object.fromEntries(Object.entries(a.rel15).map(close));
+};
+
+const keepConsumeS15 = (a, e) => {
+  if (a.cons15.some((c) => c.idx === e.entryIdx)) return;
+  a.cons15 = [...a.cons15, { idx: e.entryIdx, pos: e.pos, next: null }];
+};
+const keepReleaseS15 = (a, e, P) => {
+  if (own(P.ops, e.op)?.fiber !== e.fiber || has(a.rel15, e.op)) return;
+  a.rel15 = withEntry(a.rel15, e.op, { pos: e.pos, until: null });
+};
+const keepDeliverS15 = (a, e) => {
+  a.del15 = withEntry(a.del15, e.op, e.pos);
+  if (e.value?.terminal === '409' && e.turn !== undefined) {
+    a.d409 = firstAt(a.d409, e.turn, e.pos);
   }
-  return ob;
+};
+// A table of first positions, by turn, replaced rather than written in
+// place; kept to judge the 409 clause against the cut (R15).
+const firstAt = (table, k, pos) => (has(table, k) ? table
+  : withEntry(table, k, pos));
+const S15_KEEP = {
+  issue: (a, e) => {
+    a.iss15 = [...a.iss15, { idx: e.cmdIdx, pos: e.pos, k1: a.k1Started }];
+  },
+  consume: keepConsumeS15, release: keepReleaseS15, deliver: keepDeliverS15,
+  interrupt: (a, e) => {
+    if (e.cause === 'cancel' && e.turn !== undefined) {
+      a.cInt = firstAt(a.cInt, e.turn, e.pos);
+    }
+  },
 };
 
-// A cancel meets the id's obligation (`met`) or a release's open in this
-// work; any other is unowed, and so is one that met an obligation whose
-// id proves not to be the journal's first.
-const cancelS15 = (S, a, e, met) => {
-  const t = e.cmd.target;
-  const ob = met ?? releaseMet(a, t);
-  const f = fail(cancelReasonS15(a, t));
-  if (!ob) S.bad('extra', a, e.pos, f);
-  else if (ob.ks) {
-    S.cond('extra', a, e.pos, f, { of: t, ks: ob.ks, when: 'out' });
-  }
-  a.cancelled = addTo(a.cancelled, t);
-  if (a.calls[t]) a.cancelledOps = addTo(a.cancelledOps, a.calls[t].op);
-};
 
-const issueS15 = (S, a, e, P, met) => {
-  const c = e.cmd?.c;
-  if (['call', 'send'].includes(c) && !(e.cmdIdx in a.calls)) {
-    const call = { op: e.cmd.op, c, key: e.cmd.key ?? null,
-      comp: c === 'send' && a.k1Started };
-    a.calls = { ...a.calls, [e.cmdIdx]: call };
-  }
-  const send = c === 'attach'
-    && Object.keys(a.calls).find((i) => a.calls[i].key === e.cmd.target);
-  if (send) a.attachOf = { ...a.attachOf, [e.cmdIdx]: Number(send) };
-  if (isExecutorCancel(e)) cancelS15(S, a, e, met);
-};
-
-// A result of a call, or of a send's attach, completes it.
-const completeS15 = (a, of) => {
-  const done = a.calls[of]?.c === 'call' ? of : a.attachOf[of];
-  if (done !== undefined) a.completed = addTo(a.completed, done);
-};
-
-// An id of a call that may be the journal's first records it (outside
-// the freeze), and owes the cancel as the next event if its owner has
-// released it.
-const consumeS15 = (S, a, e) => {
-  if (e.entry?.e !== 'notif') return;
-  const of = e.entry.of;
-  if (!isId(e.entry.value)) { completeS15(a, of); return; }
-  const k = e.entryIdx;
-  if (!(of in a.calls) || (a.idAll[of] ?? []).includes(k)) return;
-  const first = firstS15(a, of, k);
-  a.idAll = { ...a.idAll, [of]: addTo(a.idAll[of] ?? [], k) };
-  if (first !== false && a.freeze === null) recordS15(a, of, k, first);
-};
-
-// Id `k` of `of` records it (`first` true) or may (null), and owes.
-const recordS15 = (a, of, k, first) => {
-  if (first) a.recorded = addTo(a.recorded, of);
-  else a.idCand = { ...a.idCand, [of]: addTo(a.idCand[of] ?? [], k) };
-  if (!owesS15(a, of)) return;
-  a.idOwed = of;
-  a.idOwedKs = first ? null : [k];
-};
-
-// The owner's first release of a call whose id is recorded owes the
-// cancel in this work.
-const releaseS15 = (S, a, e, P) => {
-  const key = Object.keys(a.calls).find((i) => a.calls[i].op === e.op);
-  if (key === undefined || own(P.ops, e.op)?.fiber !== e.fiber) return;
-  const idx = Number(key);
-  if (a.released.includes(idx)) return;
-  a.released = addTo(a.released, idx);
-  if (!owesS15(a, idx)) return;
-  a.relOwed = addTo(a.relOwed, idx);
-  const ks = recordKs(a, idx);
-  if (ks) a.relKs = { ...a.relKs, [idx]: ks };
-};
-
-const REACHED = "a cancelled call's result reached a fiber";
-const deliverS15 = (S, a, e) => {
-  if (a.cancelledOps.includes(e.op)) {
-    S.bad('delivered', a, null, fail(REACHED));
-  }
-  if (e.value?.terminal !== '409' || e.turn === undefined) return;
-  a.d409 = addTo(a.d409, e.turn);
-  if (a.cInt.includes(e.turn)) S.bad('conflict', a, e.pos, fail(CONFLICT));
-};
-
-// The 409 clause: no cancel interrupt names a turn that delivered a 409.
-const cancelIntS15 = (S, a, e) => {
-  if (e.cause !== 'cancel' || e.turn === undefined) return;
-  a.cInt = addTo(a.cInt, e.turn);
-  if (a.d409.includes(e.turn)) S.bad('conflict', a, e.pos, fail(CONFLICT));
-};
-
-const S15_STEPS = { issue: issueS15, consume: consumeS15,
-  release: releaseS15, deliver: deliverS15, interrupt: cancelIntS15 };
-
-// The obligation still open at the end, once the journal settles which
-// id records each call: the id's, then the first release's.
-const openS15 = (a, journal) => {
-  const owes = (idx, ks) => !ks || holdsS15(journal)({ of: idx, ks,
-    when: 'in' });
-  if (a.idOwed !== null && owes(a.idOwed, a.idOwedKs)) return a.idOwed;
-  return a.relOwed.find((i) => owes(i, a.relKs[i] ?? null)) ?? null;
-};
-
-// The held conditions that hold, within the cut: the earliest.
-const heldS15 = (a, journal) => a.condS15.filter((c) => c.pos <= a.cut)
-  .filter(holdsS15(journal)).sort((x, y) => x.pos - y.pos)[0]?.f ?? null;
-
-// At the end: the held conditions, then an obligation still open, which
-// fails unless the attempt stops, then the output rule.
-const endS15 = (off, a, item) => {
+// The attempt as journalOut gives it: each issue's command, each consume's
+// entry, the compensations (sends issued from K1's work on) and the
+// obligations of the calls and sends issued.
+const factsS15 = (a, item) => {
   const journal = item.journalOut;
-  const held = heldS15(a, journal);
-  if (held) return held;
-  const open = openS15(a, journal);
-  if (!off.has('owed') && open !== null && !stopsAt(item.end)) {
-    return fail(NOT_CANCELLED, { idx: open });
-  }
-  const output = item.end.kind === 'output' && !off.has('output');
-  return output ? outputS15(a, journal) : null;
+  const entryAt = (idx) => journal.find((x) => x.idx === idx) ?? null;
+  const iss = a.iss15.map((i) => ({ ...i, cmd: journalCmd(journal, i.idx) }));
+  const F = { a, journal, iss, cut: a.cut, len: a.pos,
+    freeze: a.freeze ?? Infinity, stops: stopsAt(item.end),
+    output: item.end.kind === 'output',
+    cons: a.cons15.map((c) => ({ ...c, entry: entryAt(c.idx) })),
+    comps: iss.filter((i) => i.cmd?.c === 'send' && i.k1).map((i) => i.idx) };
+  return { ...F, obs: callsS15(F).map(obligationS15(F)).filter(Boolean) };
 };
 
-// The ids journalIn holds: the first id of each command, and its length.
-const jinIdsS15 = (item) => {
-  const ids = item.journalIn.filter((x) => x.e === 'notif' && isId(x.value));
-  const idJin = {};
-  ids.forEach((x) => { if (!(x.of in idJin)) idJin[x.of] = x.idx; });
-  return { idJin, jinLen: item.journalIn.length };
+const isCancelIss = (i) => !!i.cmd && isExecutorCancelCmd(i.cmd);
+const isCallIss = (i) => CALLS.has(i.cmd?.c);
+
+// Each call or send issued, once, in issue order.
+const callsS15 = (F) => F.iss.filter((i, k, all) => isCallIss(i)
+  && all.findIndex((x) => x.idx === i.idx) === k);
+
+// Where the race consumed the journal's first id of `idx` ("Recorded").
+const recordingS15 = (F, idx) => {
+  const k = firstIdIn(F.journal, idx);
+  return F.cons.find((c) => c.idx === k)?.pos ?? Infinity;
 };
+
+// Whether call or send `i` completed before `pos`: the race consumed a
+// result of it, or of a send's attach.
+const completedS15 = (F, i, pos) => {
+  const of = i.cmd.c === 'call' ? [i.idx] : F.journal.filter((e) =>
+    e.e === 'cmd' && e.cmd.c === 'attach' && e.cmd.target === i.cmd.key)
+    .map((e) => e.idx);
+  return F.cons.some((c) => c.pos < pos && c.entry?.e === 'notif'
+    && of.includes(c.entry.of) && !isId(c.entry.value));
+};
+
+// The cancel call or send `i` owes, with its window, or null.
+const obligationS15 = (F) => (i) => {
+  const r = own(F.a.rel15, i.cmd.op) ?? null;
+  const q = recordingS15(F, i.idx);
+  if (!r || F.comps.includes(i.idx) || !(q < F.freeze)) return null;
+  if (completedS15(F, i, Math.max(r.pos, q))) return null;
+  if (r.pos >= q) return { idx: i.idx, from: r.pos, until: r.until ?? F.len };
+  return { idx: i.idx, next: F.cons.find((c) => c.pos === q).next };
+};
+
+// The cancel that meets an obligation: the id's next event, or the first
+// cancel in the release's work.
+const metS15 = (F, ob) => {
+  const mine = F.iss.filter((i) => isCancelIss(i) && i.cmd.target === ob.idx);
+  if (ob.until === undefined) {
+    return mine.find((i) => i.pos === ob.next?.pos) ?? null;
+  }
+  return mine.find((i) => i.pos > ob.from && i.pos < ob.until) ?? null;
+};
+
+// Where an unmet obligation fails, or null if a stop excuses it; Infinity
+// stands for the attempt's end, which counts unless the attempt stops.
+const missedS15 = (F, ob) => {
+  if (ob.until === undefined) {
+    if (ob.next?.t === 'freeze') return null;
+    return ob.next ? ob.next.pos : Infinity;
+  }
+  if (F.freeze > ob.from && F.freeze < ob.until) return null;
+  return ob.until < F.len ? ob.until : Infinity;
+};
+const countsS15 = (F, pos) => (pos === Infinity ? !F.stops : pos <= F.cut);
+
+const owedS15 = (F) => {
+  const missed = (ob) => {
+    const at = metS15(F, ob) ? null : missedS15(F, ob);
+    return at !== null && countsS15(F, at);
+  };
+  const ob = F.obs.find(missed);
+  return ob ? fail(NOT_CANCELLED, { idx: ob.idx }) : null;
+};
+
+// The output rule: every call or non-compensation send issued within the
+// cut, released by its owner and not completed within the cut, has its id
+// recorded (consumed within the cut, outside the freeze) and its cancel
+// issued, within the cut.
+const outputS15 = (F) => {
+  if (!F.output) return null;
+  const owed = (i) => {
+    const r = own(F.a.rel15, i.cmd.op);
+    if (!(r?.pos <= F.cut) || F.comps.includes(i.idx)) return false;
+    if (completedS15(F, i, F.cut + 1)) return false;
+    const q = recordingS15(F, i.idx);
+    const cancelled = F.iss.some((x) => isCancelIss(x) && x.pos <= F.cut
+      && x.cmd.target === i.idx);
+    return !(q < F.freeze && q <= F.cut && cancelled);
+  };
+  const bad = F.iss.filter((i) => i.pos <= F.cut && isCallIss(i)).find(owed);
+  return bad ? fail(NOT_CANCELLED, { op: bad.cmd.op }) : null;
+};
+
+// Why a cancel meets no obligation in its window.
+const unowedS15 = (F, x) => {
+  const i = callsS15(F).find((c) => c.idx === x.cmd.target);
+  if (!i) return UNOWED.nonCall;
+  if (F.comps.includes(i.idx)) return UNOWED.comp;
+  return completedS15(F, i, x.pos) ? UNOWED.done : UNOWED.other;
+};
+const extraS15 = (F) => {
+  const met = F.obs.map((ob) => metS15(F, ob)?.pos);
+  const x = F.iss.find((i) => isCancelIss(i) && i.pos <= F.cut
+    && !met.includes(i.pos));
+  return x ? fail(unowedS15(F, x)) : null;
+};
+
+// No result of a cancelled call reaches a fiber after its cancel.
+const deliveredS15 = (F) => {
+  const late = (x) => {
+    const op = journalCmd(F.journal, x.cmd.target)?.op;
+    return op !== undefined && has(F.a.del15, op) && F.a.del15[op] > x.pos;
+  };
+  return F.iss.some((x) => isCancelIss(x) && late(x)) ? fail(REACHED) : null;
+};
+
+// The 409 clause: no cancel interrupt names a turn that delivered a 409,
+// both within the cut.
+const conflictS15 = (F) => {
+  const within = (table) => (t) => has(table, t) && table[t] <= F.cut;
+  const turns = Object.keys(F.a.d409).filter(within(F.a.d409));
+  return turns.some(within(F.a.cInt)) ? fail(CONFLICT) : null;
+};
+
+// Each part with the id a gate-integrity test removes it by, in the
+// predicate's order.
+const S15_PARTS = [['owed', owedS15], ['output', outputS15],
+  ['extra', extraS15], ['delivered', deliveredS15],
+  ['conflict', conflictS15]];
 
 // S15 with the parts in `off` removed (owed, output, extra, delivered,
 // conflict, as the predicate names them).
-const S15of = (off) => {
-  const S = { bad: badS15(off), cond: condS15(off) };
-  return {
-    fresh: (item) => ({ ...K1_FRESH(), calls: {}, attachOf: {},
-      ...jinIdsS15(item), idAll: {}, idCand: {}, recorded: [],
-      completed: [], released: [], cancelled: [], idOwed: null,
-      idOwedKs: null, relOwed: [], relKs: {}, condS15: [],
-      cancelledOps: [], d409: [], cInt: [] }),
-    event: (a, e, P) => {
-      trackK1(a, e);
-      const met = idNextS15(S, a, e);
-      workS15(S, a, e);
-      S15_STEPS[e.t]?.(S, a, e, P, met);
-    },
-    end: (a, item) => endS15(off, a, item),
-  };
-};
-
-// The output rule: every released call or non-compensation send that has
-// not completed has its id recorded and its cancel issued.
-const outputS15 = (a, journal) => {
-  const recorded = (i) => a.recorded.includes(i)
-    || (a.idCand[i] ?? []).includes(firstIdIn(journal, i));
-  const bad = a.released.find((i) => !a.calls[i].comp
-    && !a.completed.includes(i) && !(recorded(i) && a.cancelled.includes(i)));
-  return bad !== undefined ? fail(NOT_CANCELLED, { idx: bad }) : null;
-};
+const S15of = (off) => ({
+  fresh: () => ({ ...K1_FRESH(), iss15: [], cons15: [], rel15: {},
+    del15: {}, d409: {}, cInt: {} }),
+  event: (a, e, P) => {
+    trackK1(a, e);
+    fillS15(a, e);
+    own(S15_KEEP, e.t)?.(a, e, P);
+  },
+  end: (a, item) => {
+    const F = factsS15(a, item);
+    const parts = S15_PARTS.filter(([id]) => !off.has(id));
+    return parts.reduce((found, [, part]) => found ?? part(F), null);
+  },
+});
 
 // =====================================================================
 // S16: run records by how an attempt ends.
@@ -1933,239 +2466,382 @@ const endS16b = (a, item) => {
 
 // =====================================================================
 // S17: retained runs reach no fiber and leave the race only consumed.
-// Kept: each run's release (position) unless its result was consumed
-// first, deliveries after a release, and the consumed entries' indices
-// with positions, judged against journalOut at attemptEnd.
+// Kept: each run's first release (position), each operation's last
+// delivery, and the consumed entries' indices with positions, judged
+// against journalOut at attemptEnd.
 
+// Which consumed entry is a run's result is journalOut's to say, as S17's
+// predicate reads it (review mxv0g2vn-axsiar, R17: a result may be
+// consumed before its run is issued), so a run's release is judged
+// retained or not at the end.
 const S17 = {
-  mut: { consume: ['cons', 'resultIn'], release: ['retained'] },
-  fresh: () => ({ retained: {}, resultIn: [], cons: {} }),
+  mut: { consume: ['cons'], release: ['relAt'], deliver: ['delLast'] },
+  fresh: () => ({ relAt: {}, delLast: {}, cons: {} }),
   event: (a, e, P) => {
-    if (e.t === 'consume') {
-      a.cons[e.entryIdx] ??= e.pos;
-      const cls = classify(a, e.entry);
-      if (cls.k === 'result' && ['run', 'call', 'attach'].includes(cls.c) && !a.resultIn.includes(cls.op)) a.resultIn.push(cls.op);
+    if (e.t === 'consume') a.cons[e.entryIdx] ??= e.pos;
+    if (e.t === 'release' && own(P.ops, e.op)?.s === 'run') {
+      setFirst(a.relAt, e.op, e.pos);
     }
-    if (e.t === 'release' && P.ops[e.op]?.s === 'run' && !(e.op in a.retained) && !a.resultIn.includes(e.op)) {
-      a.retained[e.op] = e.pos;
-    }
-    if (e.t === 'deliver' && e.op in a.retained) hit(a, fail('retained run delivered to a fiber'));
+    if (e.t === 'deliver') setAt(a.delLast, e.op, e.pos);
   },
-  end: (a, item) => {
-    const journal = item.journalOut;
-    const out = outputIdx(journal);
-    const bad = Object.keys(a.retained).find((op) => {
-      const n = runResult(journal, op);
-      const consumedOk = n && n.idx in a.cons && a.cons[n.idx] <= a.cut;
-      const passed = n && Object.entries(a.cons).some(([idx, pos]) => Number(idx) > n.idx && pos <= a.cut);
-      if (passed && !consumedOk) return true;
-      return item.end.kind === 'output' && !(n && n.idx < out && consumedOk);
-    });
-    return bad ? fail('retained run left the race unconsumed or output came first', { op: bad }) : null;
-  },
+  end: (a, item) => endS17(a, item),
+};
+
+const consList = (cons) => Object.entries(cons)
+  .map(([idx, pos]) => ({ idx: Number(idx), pos }));
+
+// Retained run `op`'s failure: delivered after its release; its result
+// passed over by the race within the cut; or, at an output end, not
+// consumed within the cut before Output.
+const retainedS17 = (a, item) => (op) => {
+  if (has(a.delLast, op) && a.delLast[op] > a.relAt[op]) {
+    return 'retained run delivered to a fiber';
+  }
+  return leftOpenS17(a, item, op)
+    ? 'retained run left the race unconsumed or output came first' : null;
+};
+const leftOpenS17 = (a, item, op) => {
+  const output = item.end.kind === 'output';
+  const n = runResult(item.journalOut, op);
+  if (!n) return output;
+  const consumedOk = has(a.cons, n.idx) && a.cons[n.idx] <= a.cut;
+  const passed = consList(a.cons).some((c) => c.idx > n.idx
+    && c.pos <= a.cut);
+  const early = output
+    && !(n.idx < outputIdx(item.journalOut) && consumedOk);
+  return (passed && !consumedOk) || early;
+};
+
+const endS17 = (a, item) => {
+  const cons = consumedIn(consList(a.cons), item.journalOut);
+  const retained = Object.keys(a.relAt)
+    .filter((op) => !(resultPosIn(cons, op) < a.relAt[op]));
+  const msg = retained.map(retainedS17(a, item)).find(Boolean);
+  return msg ? fail(msg) : null;
 };
 
 // =====================================================================
 // S18: aborts only for their causes; failures classified by the record.
-// Kept: each run's issue, release, interrupts of its owner since its issue,
-// whether its result was consumed, its deadline's consumption, the aborts
-// (operation and cause; for "ended", the first position), and the pairing
-// of deadline sleeps with runs.
+// Which consumed entry is a run's result or a deadline's completion, and
+// which run a deadline sleep belongs to, is journalOut's to say, as S18's
+// predicate reads it (R15; de-21: a run's issue in the trace may be
+// missing or late). So the monitor keeps, until the attempt's end, the
+// consumes, each command's first issue, the interrupts, each operation's
+// first release and the aborts, each with its position, and judges there.
 
 const S18 = {
-  mut: { issue: [...PAIRING_MUT, 'runIssued'], interrupt: ['ownerHit'], release: ['rel', 'due'],
-    consume: ['resultIn', 'deadlineAt'], abort: ['aborted'] },
-  fresh: () => ({ ...pairingState(), runIssued: [], rel: {}, ownerHit: [], resultIn: [],
-    deadlineAt: [], aborted: [], endedAbort: null, due: [] }),
-  event: (a, e, P) => {
-    deadlinePairing(a, e, P);
-    if (e.t === 'issue' && e.cmd?.c === 'run') a.runIssued.push(e.cmd.op);
-    if (e.t === 'interrupt') a.runIssued.filter((op) => P.ops[op]?.fiber === e.fiber && !a.ownerHit.includes(op)).forEach((op) => a.ownerHit.push(op));
-    if (e.t === 'release' && !(e.op in a.rel)) {
-      a.rel[e.op] = e.pos;
-      if (P.ops[e.op]?.s === 'run' && !a.resultIn.includes(e.op)) a.due.push({ op: e.op, pos: e.pos });
+  mut: { release: ['rel'], issue: ['iss18'] },
+  fresh: () => ({ rel: {}, iss18: {}, cons18: [], ints: [], aborts: [] }),
+  event: (a, e) => {
+    if (e.t === 'issue') setFirst(a.iss18, e.cmdIdx, e.pos);
+    if (e.t === 'interrupt') {
+      a.ints = [...a.ints, { fiber: e.fiber, pos: e.pos }];
     }
-    if (e.t === 'consume') consumeS18(a, e);
-    if (e.t === 'abort') abortS18(a, e, P);
+    if (e.t === 'release') setFirst(a.rel, e.op, e.pos);
+    if (e.t === 'consume') {
+      a.cons18 = [...a.cons18, { idx: e.entryIdx, pos: e.pos }];
+    }
+    if (e.t === 'abort') {
+      a.aborts = [...a.aborts, { op: e.op, cause: e.cause, pos: e.pos }];
+    }
   },
-  end: (a, item) => {
-    if (a.endedAbort !== null && !(a.endKind === 'ended' && a.endedAbort > a.cut)) return fail('ended abort without an Ended cut');
-    const unaborted = a.due.find((d) => d.pos <= a.cut && !a.aborted.includes(d.op));
-    if (unaborted) return fail('interrupted fiber\'s run not aborted', unaborted);
-    const late = a.deadlineAt.find((d) => d.pos <= a.cut && d.due && !a.aborted.includes(d.op));
-    if (late) return fail('run past its consumed deadline not aborted', late);
-    return classifiedS18(a, item);
+  end: (a, item, P) => {
+    const f = factsS18(a, item.journalOut, P);
+    return abortsS18(a, P, f) ?? dueS18(a, P, f) ?? classifiedS18(a, item);
   },
 };
 
-const consumeS18 = (a, e) => {
-  const cls = classify(a, e.entry);
-  if (cls.k === 'result' && ['run', 'call', 'attach'].includes(cls.c) && !a.resultIn.includes(cls.op)) a.resultIn.push(cls.op);
-  if (cls.k === 'deadline') {
-    const op = a.deadlineOf[e.entry.of];
-    if (op !== undefined && !a.deadlineAt.some((d) => d.op === op)) {
-      a.deadlineAt.push({ op, pos: e.pos, due: !a.resultIn.includes(op) });
-    }
-  }
+// What the end reads of journalOut: where each run's result and deadline
+// completion were first consumed, where it was first issued, and the
+// deadline pairing.
+const factsS18 = (a, journal, P) => {
+  const cons = consumedIn(a.cons18, journal);
+  const pairs = pairFromJournal(journal, P);
+  const runIdx = (op) => journal.filter((e) => e.e === 'cmd'
+    && e.cmd.c === 'run' && e.cmd.op === op).map((e) => e.idx);
+  const issuedAt = (op) => Math.min(...runIdx(op)
+    .filter((idx) => has(a.iss18, idx)).map((idx) => a.iss18[idx]));
+  return { pairs, issuedAt, resultAt: (op) => resultPosIn(cons, op),
+    deadlineAt: (op) => deadlinePosIn(cons, pairs, op) };
 };
 
-const abortS18 = (a, e, P) => {
-  if (!a.aborted.includes(e.op)) a.aborted.push(e.op);
-  if (P.ops[e.op]?.s !== 'run') { hit(a, fail('abort of something not a run')); return; }
-  if (e.cause === 'ended') { a.endedAbort ??= e.pos; return; }
-  if (e.cause === 'deadline') {
-    const d = a.deadlineAt.find((x) => x.op === e.op);
-    if (!d || !d.due) hit(a, fail('deadline abort without its cause'));
-    return;
+// The first abort without its cause.
+const abortsS18 = (a, P, f) => {
+  const why = a.aborts.map(abortWhy(a, P, f)).find((w) => w !== null);
+  return why ? fail(why) : null;
+};
+
+const abortWhy = (a, P, f) => (ab) => {
+  const st = own(P.ops, ab.op);
+  if (st?.s !== 'run') return 'abort of something not a run';
+  if (ab.cause === 'ended') {
+    return a.endKind === 'ended' && ab.pos > a.cut ? null
+      : 'ended abort without an Ended cut';
   }
-  const ok = (e.op in a.rel || a.ownerHit.includes(e.op)) && !a.resultIn.includes(e.op);
-  if (!ok) hit(a, fail('interrupt abort without an interrupt'));
+  if (ab.cause === 'deadline') {
+    const q = f.deadlineAt(ab.op);
+    return q <= ab.pos && !(f.resultAt(ab.op) < q) ? null
+      : 'deadline abort without its cause';
+  }
+  return interruptJustified(a, st, f, ab) ? null
+    : 'interrupt abort without an interrupt';
+};
+
+// An interrupt abort: the run was released, or its owner interrupted after
+// its issue, by the abort, and its result was not consumed before it.
+const interruptJustified = (a, st, f, ab) => {
+  const issued = f.issuedAt(ab.op);
+  const released = has(a.rel, ab.op) && a.rel[ab.op] <= ab.pos;
+  const hitOwner = (x) => x.fiber === st.fiber && x.pos > issued
+    && x.pos <= ab.pos;
+  return (released || a.ints.some(hitOwner))
+    && !(f.resultAt(ab.op) < ab.pos);
+};
+
+// A run released within the cut before its result was consumed, or one
+// whose deadline completion was consumed within the cut before its result,
+// that was never aborted.
+const dueS18 = (a, P, f) => {
+  const aborted = (op) => a.aborts.some((x) => x.op === op);
+  const releasedDue = ([op, r]) => own(P.ops, op)?.s === 'run'
+    && !(f.resultAt(op) < r) && r <= a.cut && !aborted(op);
+  if (Object.entries(a.rel).some(releasedDue)) {
+    return fail('interrupted fiber\'s run not aborted');
+  }
+  const deadlineDue = (op) => {
+    const q = f.deadlineAt(op);
+    return q <= a.cut && !(f.resultAt(op) < q) && !aborted(op);
+  };
+  return f.pairs.map(([, op]) => op).some(deadlineDue)
+    ? fail('run past its consumed deadline not aborted') : null;
+};
+
+// A closure execution whose run's new result in the journal goes against
+// what the executor recorded: a terminal abort with no abort recorded, or
+// a value that does not fit how it settled.
+// An execution the record judges: refused, or entered and settled.
+const judgedEff = (eff) => eff.entered !== null
+  && !(eff.entered && eff.settled === null);
+
+const misclassified = (a, item) => (eff) => {
+  const n = runResult(item.journalOut, eff.op);
+  const fresh = n && !runResult(item.journalIn ?? a.journalIn ?? [], eff.op);
+  if (!fresh || !judgedEff(eff)) return false;
+  const recorded = a.aborts.some((x) => x.op === eff.op);
+  return (n.value?.terminal === ABORTED && !recorded)
+    || !valueFits(eff, n.value);
 };
 
 const classifiedS18 = (a, item) => {
-  const bad = item.effects.find((eff) => {
-    const n = runResult(item.journalOut, eff.op);
-    const fresh = n && !runResult(item.journalIn ?? a.journalIn ?? [], eff.op);
-    if (!fresh || eff.entered === null || (eff.entered && eff.settled === null)) return false;
-    if (n.value?.terminal === ABORTED && !a.aborted.includes(eff.op)) return true;
-    return !valueFits(eff, n.value);
-  });
+  const bad = item.effects.find(misclassified(a, item));
   return bad ? fail('failure classified against the record', bad) : null;
 };
 S18.start = (a, item) => { a.journalIn = item.journalIn; };
 
 // =====================================================================
 // S19: a deadline sleep's length is its run's deadline; a deadline abort
-// follows its completion's consumption, before the run's result. Kept: the
-// deadline pairing, the consumed deadlines and run results.
+// follows its completion's consumption, before the run's result. Which run
+// a deadline sleep belongs to, and which consumed entry is its completion
+// or the run's result, is journalOut's to say (R15; de-21), so the monitor
+// keeps the consumes and the deadline aborts, with their positions, and
+// judges at the attempt's end.
+
+const DEADLINE_LENGTH =
+  'deadline sleep length differs from the run\'s deadline';
 
 const S19 = {
-  mut: { issue: [...PAIRING_MUT, 'lengths'], consume: ['resultIn', 'deadlineIn'] },
-  fresh: () => ({ ...pairingState(), deadlineIn: [], resultIn: [], lengths: {} }),
-  event: (a, e, P) => {
-    deadlinePairing(a, e, P);
-    if (e.t === 'issue' && e.cmd?.c === 'sleep' && e.cmd.op === 'deadline') a.lengths[e.cmdIdx] = e.cmd.ms;
+  fresh: () => ({ cons19: [], dl19: [] }),
+  event: (a, e) => {
     if (e.t === 'consume') {
-      const cls = classify(a, e.entry);
-      if (cls.k === 'result' && ['run', 'call', 'attach'].includes(cls.c) && !a.resultIn.includes(cls.op)) a.resultIn.push(cls.op);
-      if (cls.k === 'deadline') {
-        const op = a.deadlineOf[e.entry.of];
-        if (op !== undefined && !a.deadlineIn.some((d) => d.op === op)) a.deadlineIn.push({ op, early: !a.resultIn.includes(op) });
-      }
+      a.cons19 = [...a.cons19, { idx: e.entryIdx, pos: e.pos }];
     }
     if (e.t === 'abort' && e.cause === 'deadline') {
-      const d = a.deadlineIn.find((x) => x.op === e.op);
-      if (!d) hit(a, fail('deadline abort before its completion was consumed'));
-      else if (!d.early) hit(a, fail('deadline abort after the run\'s result was consumed'));
+      a.dl19 = [...a.dl19, { op: e.op, pos: e.pos }];
     }
   },
   end: (a, item, P) => {
-    const bad = Object.entries(a.deadlineOf).find(([idx, op]) =>
-      journalCmd(item.journalOut, Number(idx)) && journalCmd(item.journalOut, Number(idx)).ms !== P.ops[op].deadline);
-    return bad ? fail('deadline sleep length differs from the run\'s deadline', bad) : null;
+    const journal = item.journalOut;
+    const pairs = pairFromJournal(journal, P);
+    const differs = ([idx, op]) =>
+      journalCmd(journal, idx)?.ms !== own(P.ops, op)?.deadline;
+    if (pairs.some(differs)) return fail(DEADLINE_LENGTH);
+    return deadlineAbortsS19(a, consumedIn(a.cons19, journal), pairs);
   },
+};
+
+// Each deadline abort comes after its completion was consumed and before
+// the run's result was.
+const deadlineAbortsS19 = (a, cons, pairs) => {
+  const why = (ab) => {
+    const q = deadlinePosIn(cons, pairs, ab.op);
+    if (!(q <= ab.pos)) {
+      return 'deadline abort before its completion was consumed';
+    }
+    return resultPosIn(cons, ab.op) < q
+      ? 'deadline abort after the run\'s result was consumed' : null;
+  };
+  const msg = a.dl19.map(why).find((m) => m !== null);
+  return msg ? fail(msg) : null;
 };
 
 // =====================================================================
 // S20: the entry gate, samples never held, entry by the signal, re-abort.
-// Kept: the consumed entries not yet taken by a turn (index and kind),
-// the entries watched by an entry made while they waited, whether a
-// finished journal turn lacked a sample, the open turn's state (sample
-// applied, action seen, an entry made after its sample and before any
-// action), each sample wrapper's state, the aborts recorded, and across
-// attempts each journaled abort's run and the indices consumed before it.
+// Kept: the entries consumed (a sorted set), the entries consumed before
+// the last closure entry (watched: a later turn naming one came too late)
+// and before the last such entry made before the root's exit (a cancel
+// among them must be named by a turn; journalOut says which are cancels,
+// R15), the entries of finished journal turns that applied no sample, the
+// open turn's state (its entry, sample applied, action seen, an entry made
+// after its sample and before any action), each sample wrapper (command,
+// wrapper and enter positions, whether it waited), the aborts recorded,
+// and across attempts each journaled abort's run and the indices consumed
+// before it.
 
 const S20 = {
-  mut: { consume: ['consumedIdx', 'waiting', 'samples:2'], turn: ['samples:2'], sample: ['turnState'],
-    deliver: ['turnState'], interrupt: ['turnState', 'lastInt'], release: ['rel'],
-    abort: ['aborts', 'journaled'], wrapper: ['samples:2', 'openSampleWrappers'],
-    enter: ['samples:2', 'openSampleWrappers', 'watched', 'watchedCancels', 'turnState'] },
+  mut: { sample: ['turnState'], deliver: ['turnState'],
+    interrupt: ['turnState', 'lastInt'], release: ['rel'],
+    abort: ['aborts', 'journaled'], enter: ['turnState'] },
   x0: () => ({ aborts: [] }),
-  fresh: () => ({ waiting: [], watched: [], watchedCancels: [], unsampledTurn: false, turnState: null,
-    samples: {}, aborts: [], journaled: [], consumedIdx: [], rel: {}, lastInt: {} }),
+  fresh: () => ({ watched: [], watchedCancels: [], unsampled: [],
+    turnState: null, samples: [], aborts: [], journaled: [], consumedIdx: [],
+    rel: {}, lastInt: {} }),
   start: (a, item) => { a.journalIn = item.journalIn; },
   event: (a, e, P) => {
-    if (e.t === 'consume') {
-      a.consumedIdx.push(e.entryIdx);
-      a.waiting.push({ idx: e.entryIdx, cancel: e.entry?.e === 'cancel', early: a.rootExit === null });
-      markWaited(a);
-    }
+    if (e.t === 'consume') consumeS20(a, e);
     if (e.t === 'turn') turnS20(a, e);
-    if (e.t === 'sample' && a.turnState) a.turnState.sampled = true;
-    if ((e.t === 'deliver' || e.t === 'interrupt') && a.turnState) {
-      if (a.turnState.enteredBetween !== null) hit(a, fail('closure entered before a consumed cause was acted on'));
-      a.turnState.acted = true;
-    }
-    if (e.t === 'release' && !(e.op in a.rel)) a.rel[e.op] = e.cause;
+    if (a.turnState) progressS20(a, e);
+    if (e.t === 'release') setFirst(a.rel, e.op, e.cause);
     if (e.t === 'interrupt') a.lastInt[e.fiber] = e.cause;
     if (e.t === 'abort') abortS20(a, e, P);
-    if (['wrapper', 'enter'].includes(e.t) && isSampleOp(e.op)) sampleS20(a, e);
-    if (e.t === 'enter' && !isSampleOp(e.op)) enterS20(a, e);
+    if (LIFE_GATE.has(e.t)) lifeS20(a, e);
   },
   turnEnd: (a, seg) => {
-    if (seg.cause === 'journal' && seg.samples.length === 0) a.unsampledTurn = true;
+    if (seg.cause === 'journal' && seg.samples.length === 0) {
+      a.unsampled = addTo(a.unsampled, seg.entryIdx);
+    }
   },
   end: (a, item, P, x) => endS20(a, item, x),
 };
 
+const ACTS = new Set(['deliver', 'interrupt']);
+const LIFE_GATE = new Set(['wrapper', 'enter']);
+const ENTERED_EARLY = 'closure entered before a consumed cause was acted on';
+
+const consumeS20 = (a, e) => {
+  a.consumedIdx = addTo(a.consumedIdx, e.entryIdx);
+  markWaited(a);
+};
+
+// The open journal turn's progress: its sample, then its action.
+const progressS20 = (a, e) => {
+  if (e.t === 'sample') a.turnState.sampled = true;
+  if (ACTS.has(e.t)) actS20(a);
+};
+
+// The open turn acted on its cause; a closure entered before that action
+// and after its sample entered too early.
+const actS20 = (a) => {
+  if (a.turnState.enteredBetween !== null) hit(a, fail(ENTERED_EARLY));
+  a.turnState.acted = true;
+};
+
+// A sample's wrapper opens a record; any enter of its command closes it,
+// whatever op the enter names, as the predicate takes the first enter of
+// the command after the wrapper (review mxuzcp70-rd6nzt F5: an enter
+// renamed to an undeclared op). An enter whose op is no sample's is also a
+// closure entry at the gate.
+const lifeS20 = (a, e) => {
+  const sample = isSampleOp(e.op);
+  if (e.t === 'wrapper' && sample) openSampleS20(a, e);
+  if (e.t === 'enter') closeSampleS20(a, e);
+  if (e.t === 'enter' && !sample) enterS20(a, e);
+};
+
 const turnS20 = (a, e) => {
   markWaited(a);
-  a.turnState = e.cause === 'journal' ? { sampled: false, acted: false, enteredBetween: null } : null;
+  a.turnState = e.cause === 'journal' ? { idx: e.entryIdx, sampled: false,
+    acted: false, enteredBetween: null } : null;
   if (e.cause !== 'journal') return;
-  if (a.watched.includes(e.entryIdx)) hit(a, fail('closure entered before a consumed cause was acted on'));
-  a.waiting = a.waiting.filter((w) => w.idx !== e.entryIdx);
-  a.named = [...(a.named ?? []), e.entryIdx ?? null];
+  if (a.watched.includes(e.entryIdx)) hit(a, fail(ENTERED_EARLY));
+  a.named = addTo(a.named ?? [], e.entryIdx);
 };
 
+// A closure entry waits for every journal turn whose cause was consumed
+// before it: a finished turn that applied no sample, and the open turn
+// until it has sampled and acted, hold it; a later turn naming an entry
+// consumed before it comes too late (watched).
 const enterS20 = (a, e) => {
-  if (a.unsampledTurn) hit(a, fail('closure entered before a consumed cause was acted on'));
+  const consumed = (idx) => a.consumedIdx.includes(idx);
+  if (a.unsampled.some(consumed)) hit(a, fail(ENTERED_EARLY));
   const t = a.turnState;
-  if (t && !t.sampled) hit(a, fail('closure entered before a consumed cause was acted on'));
-  if (t && t.sampled && !t.acted) t.enteredBetween = e.pos;
-  a.watched.push(...a.waiting.map((w) => w.idx));
-  if (a.rootExit === null) a.watchedCancels.push(...a.waiting.filter((w) => w.cancel && w.early).map((w) => w.idx));
+  if (t && consumed(t.idx)) openTurnEntry(a, t, e);
+  a.watched = a.consumedIdx;
+  if (a.rootExit === null) a.watchedCancels = a.consumedIdx;
 };
 
-// Sample wrappers not yet entered, by command index; a consumption or a
-// turn while one is open marks it as having waited.
-const markWaited = (a) => (a.openSampleWrappers ?? []).forEach((idx) => { a.samples[idx].waited = true; });
-
-const sampleS20 = (a, e) => {
-  a.openSampleWrappers ??= [];
-  if (e.t === 'wrapper') {
-    a.samples[e.cmdIdx] = { w: e.pos, en: null, waited: false };
-    a.openSampleWrappers.push(e.cmdIdx);
-  } else if (a.samples[e.cmdIdx] && a.samples[e.cmdIdx].en === null) {
-    a.samples[e.cmdIdx].en = e.pos;
-    a.samples[e.cmdIdx].waitedBefore = a.samples[e.cmdIdx].waited;
-    a.openSampleWrappers = a.openSampleWrappers.filter((idx) => idx !== e.cmdIdx);
-  }
+// An entry in the open turn, whose cause was consumed before it: too early
+// before the turn's sample; held against its action after it.
+const openTurnEntry = (a, t, e) => {
+  if (!t.sampled) hit(a, fail(ENTERED_EARLY));
+  else if (!t.acted) t.enteredBetween = e.pos;
 };
+
+// A consumption or a turn while a sample's wrapper is open marks it as
+// having waited.
+const markWaited = (a) => {
+  const mark = (s) => (s.en === null ? { ...s, waited: true } : s);
+  a.samples = a.samples.map(mark);
+};
+
+// Each sample wrapper is its own record; an enter closes every open one
+// of its command, as the predicate takes the first enter after each.
+const openSampleS20 = (a, e) => {
+  a.samples = [...a.samples,
+    { idx: e.cmdIdx, w: e.pos, en: null, waited: false }];
+};
+const closeSampleS20 = (a, e) => {
+  const close = (s) => (s.idx === e.cmdIdx && s.en === null
+    ? { ...s, en: e.pos } : s);
+  a.samples = a.samples.map(close);
+};
+
+const RELEASED_BY = ['race', 'exit'];
+const INTERRUPTED_BY = ['race', 'cancel', 'closing'];
 
 const abortS20 = (a, e, P) => {
   if (!a.aborts.includes(e.op)) a.aborts.push(e.op);
-  const owner = P.ops[e.op]?.fiber;
-  const journaled = e.cause === 'deadline' || ['race', 'exit'].includes(a.rel[e.op])
-    || (e.cause === 'interrupt' && ['race', 'cancel', 'closing'].includes(a.lastInt[owner]));
-  if (journaled) a.journaled.push({ op: e.op, pos: e.pos, needs: [...a.consumedIdx] });
+  const owner = own(P.ops, e.op)?.fiber;
+  const interrupted = e.cause === 'interrupt'
+    && INTERRUPTED_BY.includes(own(a.lastInt, owner));
+  const journaled = e.cause === 'deadline'
+    || RELEASED_BY.includes(own(a.rel, e.op)) || interrupted;
+  if (journaled) {
+    a.journaled.push({ op: e.op, pos: e.pos, needs: [...a.consumedIdx] });
+  }
 };
 
 const endS20 = (a, item, x) => {
-  const f = sampleVerdict(a) ?? gateEnd(a) ?? signalVerdict(a, item) ?? refusedVerdict(a, item)
+  const f = sampleVerdict(a) ?? gateEnd(a, item.journalOut)
+    ?? signalVerdict(a, item) ?? refusedVerdict(a, item)
     ?? reAbortVerdict(a, item, x);
-  x.aborts.push(...a.journaled.filter((j) => j.pos <= a.cut).map((j) => ({ op: j.op, needs: j.needs })));
+  const kept = (j) => ({ op: j.op, needs: j.needs });
+  x.aborts.push(...a.journaled.filter((j) => j.pos <= a.cut).map(kept));
   return f;
 };
 
 const sampleVerdict = (a) => {
-  const bad = Object.values(a.samples).find((s) => s.w <= a.cut
-    && (s.en === null || s.en > a.cut || s.waitedBefore));
+  const bad = a.samples.find((s) => s.w <= a.cut
+    && (s.en === null || s.en > a.cut || s.waited));
   return bad ? fail('a sample waited at the gate or was held') : null;
 };
 
-const gateEnd = (a) => {
+// A cancel signal, as journalOut has it, consumed before a closure entry
+// made before the root's exit, that no journal turn names.
+const gateEnd = (a, journal) => {
   const named = a.named ?? [];
-  return a.watchedCancels.some((idx) => !named.includes(idx))
+  const waits = (idx) => !named.includes(idx)
+    && journal.find((x) => x.idx === idx)?.e === 'cancel';
+  return a.watchedCancels.some(waits)
     ? fail('closure entered while a cancel signal waited') : null;
 };
 
@@ -2257,142 +2933,218 @@ const S22 = {
 };
 
 // =====================================================================
-// S23: exit, closing and finalizers. Kept: for each operation issued its
-// owner and whether it is still pending (not delivered, released or
-// completed); the live fibers at the root's exit and those interrupted for
-// closing after it; the calls released after the exit; retained runs; the
-// consumed entries' positions; the refused start; the root's cancellation;
-// and the non-cancel issues to judge against closing and the cut.
+// S23: exit, closing and finalizers. Kept: each issue by journal index and
+// position, with whether K1's work had begun; each operation's first
+// delivery and first release; the consumed entries' positions; the
+// fibers interrupted for closing after the root's exit; the refused
+// start; and the root's cancellation. Which command an issue is, and
+// which consumed entry is a result, is journalOut's to say, as the
+// predicate reads them (review mxv0g2vn-axsiar F6; R15 allows the
+// positions, judged against journalOut and the cut).
 
 const S23 = {
-  mut: { issue: ['pending', 'ids', 'compIdx', 'others'], deliver: ['pending'],
-    consume: ['cons', 'pending', 'resultIn'], release: ['released', 'pending', 'retained', 'owedCalls'],
-    interrupt: ['closed'] },
-  fresh: () => ({ ...K1_FRESH(), pending: {}, live: null, closed: [],
-    owedCalls: [], retained: [], cons: {}, refusedAt: null,
-    rootCancelled: false, others: [], resultIn: [], ids: {}, released: [],
-    compIdx: [] }),
+  mut: { issue: ['iss23'], deliver: ['delAt'], consume: ['cons'],
+    release: ['relAt'], interrupt: ['closed'] },
+  fresh: () => ({ ...K1_FRESH(), closed: [], cons: {}, refusedAt: null,
+    rootCancelled: false, iss23: [], delAt: {}, relAt: {} }),
   event: (a, e, P) => {
     // Compensations as HISTORY.md defines them: sends from K1's work on.
     trackK1(a, e);
-    if (e.t === 'issue') {
-      if (P.ops[e.cmd?.op] && ['run', 'sleep', 'call', 'send', 'attach'].includes(e.cmd.c)) a.pending[e.cmd.op] ??= true;
-      if (['call', 'send'].includes(e.cmd?.c)) a.ids[e.cmd.op] ??= e.cmdIdx;
-      if (e.cmd?.c === 'send' && a.k1Started) a.compIdx.push(e.cmdIdx);
-      if (!(e.cmd?.c === 'cancelCall' && e.cmd.by === 'executor')) a.others.push({ pos: e.pos, idx: e.cmdIdx, closing: e.pos >= closing(a) });
-    }
-    if (e.t === 'deliver') a.pending[e.op] = false;
-    if (e.t === 'consume') {
-      a.cons[e.entryIdx] ??= e.pos;
-      const cls = classify(a, e.entry);
-      if (cls.k === 'result' && ['run', 'call', 'attach'].includes(cls.c)) {
-        a.pending[cls.op] = false;
-        if (!a.resultIn.includes(cls.op)) a.resultIn.push(cls.op);
-      }
-    }
-    if (e.t === 'release') releaseS23(a, e, P);
-    if (e.t === 'rootExit' && a.live === null) {
-      a.live = [...new Set(Object.entries(a.pending).filter(([, p]) => p).map(([op]) => P.ops[op].fiber))]
-        .filter((f) => f !== P.root);
-    }
-    if (e.t === 'interrupt' && e.cause === 'closing' && a.rootExit !== null && e.pos > a.rootExit) a.closed.push(e.fiber);
-    if (e.t === 'interrupt' && e.fiber === P.root && e.cause === 'cancel' && a.rootExit === null) a.rootCancelled = true;
-    if (e.t === 'violation' && e.kind === 'refusedAtClosing' && a.refusedAt === null) {
-      a.refusedAt = e.pos;
-      if (a.rootExit === null && a.viol === e.pos) hit(a, fail('start refused before closing'));
-    }
+    const step = own(S23_STEPS, e.t);
+    if (step) step(a, e, P);
   },
   end: (a, item, P) => endS23(a, item, P),
 };
 
-// The first release of an operation: a run not yet completed is retained;
-// a call released after the root's exit and not completed must be
-// cancelled before Output.
-const releaseS23 = (a, e, P) => {
-  if (a.released.includes(e.op)) return;
-  a.released.push(e.op);
-  if (a.pending[e.op] !== undefined) a.pending[e.op] = false;
-  const open = !a.resultIn.includes(e.op);
-  if (P.ops[e.op]?.s === 'run' && open) a.retained.push(e.op);
-  if (P.ops[e.op]?.s === 'call' && open && a.rootExit !== null && e.pos > a.rootExit) a.owedCalls.push(e.op);
+const CALLS = new Set(['call', 'send']);
+
+const issueS23 = (a, e) => {
+  a.iss23.push({ idx: e.cmdIdx, pos: e.pos, k1: a.k1Started,
+    closing: e.pos >= closing(a) });
 };
+
+const consumeS23 = (a, e) => {
+  a.cons[e.entryIdx] ??= e.pos;
+};
+
+const interruptS23 = (a, e, P) => {
+  const afterExit = a.rootExit !== null && e.pos > a.rootExit;
+  if (e.cause === 'closing' && afterExit) a.closed.push(e.fiber);
+  const rootCancel = e.fiber === P.root && e.cause === 'cancel';
+  if (rootCancel && a.rootExit === null) a.rootCancelled = true;
+};
+
+const violationS23 = (a, e) => {
+  if (e.kind !== 'refusedAtClosing' || a.refusedAt !== null) return;
+  a.refusedAt = e.pos;
+  if (a.rootExit === null && a.viol === e.pos) {
+    hit(a, fail('start refused before closing'));
+  }
+};
+
+const S23_STEPS = { issue: issueS23, consume: consumeS23,
+  deliver: (a, e) => setFirst(a.delAt, e.op, e.pos),
+  release: (a, e) => setFirst(a.relAt, e.op, e.pos),
+  interrupt: interruptS23, violation: violationS23 };
+
+// The attempt as journalOut gives it: each issue's command, and where the
+// race first consumed a result of each operation.
+const factsS23 = (a, journal) => ({ journal,
+  iss: a.iss23.map((i) => ({ ...i, cmd: journalCmd(journal, i.idx) })),
+  cons: consumedIn(Object.entries(a.cons)
+    .map(([idx, pos]) => ({ idx: Number(idx), pos })), journal) });
+
+// Whether `op` was settled before `pos`: delivered, released or its
+// result consumed.
+const settledBy = (a, F, op, pos) => firstPos(a.delAt, op) < pos
+  || firstPos(a.relAt, op) < pos || resultPosIn(F.cons, op) < pos;
+
+// The fibers but the root that still awaited an operation at the root's
+// exit.
+const liveS23 = (a, F, P) => {
+  const ops = F.iss.filter((i) => i.pos < a.rootExit && has(P.ops, i.cmd?.op))
+    .map((i) => i.cmd.op).filter((op) => !settledBy(a, F, op, a.rootExit));
+  const fibers = ops.map((op) => own(P.ops, op).fiber);
+  return [...new Set(fibers)].filter((f) => f !== P.root);
+};
+
+// The operations of kind `s` whose first release came before a result
+// of theirs was consumed (and after `from`).
+const releasedOpen = (a, F, P, s, from = -1) => Object.keys(a.relAt)
+  .filter((op) => own(P.ops, op)?.s === s && a.relAt[op] > from
+    && !(resultPosIn(F.cons, op) < a.relAt[op]));
+
+const closingIssueS23 = (a, F) => F.iss.find((i) => (i.closing
+  || i.pos > a.cut) && i.cmd && !isExecutorCancelCmd(i.cmd));
 
 const endS23 = (a, item, P) => {
-  const journal = item.journalOut;
-  const bad = a.others.find((o) => (o.closing || o.pos > a.cut) && journalCmd(journal, o.idx)
-    && !(journalCmd(journal, o.idx).c === 'cancelCall' && journalCmd(journal, o.idx).by === 'executor'));
+  const F = factsS23(a, item.journalOut);
+  const bad = closingIssueS23(a, F);
   if (bad) return fail('command issued after closing latched', bad);
-  const out = journal.find((e) => e.e === 'output');
-  const outIdx = out?.idx ?? Infinity;
-  if (item.end.kind === 'output' && a.rootExit !== null) {
-    const f = exitWait(a, item, P, outIdx);
-    if (f) return f;
-  }
-  if (a.refusedAt !== null && out && out.outcome.kind !== 'defect') return fail('refused start did not make the outcome a defect');
-  if (out && a.rootCancelled && a.rootExit !== null) {
-    const want = a.viol !== null && a.viol <= a.cut ? 'defect' : 'cancelled';
-    if (out.outcome.kind !== want) return fail('exit after a cancellation reported the wrong outcome');
-  }
-  return null;
+  const out = F.journal.find((e) => e.e === 'output');
+  const exit = item.end.kind === 'output' && a.rootExit !== null
+    ? exitWait(a, item, P, { ...F, outIdx: out?.idx ?? Infinity }) : null;
+  return exit ?? outcomeS23(a, out);
 };
 
-const consumedBy = (a, idx) => idx in a.cons && a.cons[idx] <= a.cut;
+// The Output's outcome after a refused start, or after the root's
+// cancellation.
+const outcomeS23 = (a, out) => {
+  if (!out) return null;
+  if (a.refusedAt !== null && out.outcome.kind !== 'defect') {
+    return fail('refused start did not make the outcome a defect');
+  }
+  return a.rootCancelled && a.rootExit !== null
+    ? cancelledOutcomeS23(a, out) : null;
+};
 
-const exitWait = (a, item, P, outIdx) => {
-  const journal = item.journalOut;
-  const left = (a.live ?? []).find((f) => !a.closed.includes(f));
+const cancelledOutcomeS23 = (a, out) => {
+  const want = a.viol !== null && a.viol <= a.cut ? 'defect' : 'cancelled';
+  return out.outcome.kind === want ? null
+    : fail('exit after a cancellation reported the wrong outcome');
+};
+
+const consumedBy = (a, idx) => has(a.cons, idx) && a.cons[idx] <= a.cut;
+
+const exitWait = (a, item, P, F) => {
+  const left = liveS23(a, F, P).find((f) => !a.closed.includes(f));
   if (left) return fail('live fiber not interrupted at exit', { fiber: left });
-  const eff = item.effects.find((e) => (e.entered && e.settled === null)
-    || (e.settled !== 'retryable' && e.entered !== null
-      && !(runResult(journal, e.op)?.idx < outIdx && consumedBy(a, runResult(journal, e.op).idx))));
-  if (eff) return fail('output before a closure settled or was acknowledged', eff);
-  const ret = a.retained.find((op) => !(runResult(journal, op)?.idx < outIdx && consumedBy(a, runResult(journal, op).idx)));
-  if (ret) return fail('output before a retained run\'s result was consumed', { op: ret });
-  const comps = a.compIdx;
-  const call = a.owedCalls.find((op) => {
-    const idx = a.ids[op];
-    if (idx === undefined || comps.includes(idx)) return false;
-    const c = journal.find((e) => e.e === 'cmd' && e.cmd.c === 'cancelCall' && e.cmd.by === 'executor'
-      && e.cmd.target === idx && e.idx < outIdx);
-    const id = journal.find((e) => e.e === 'notif' && e.of === idx && isId(e.value));
-    return !(c && id && consumedBy(a, id.idx));
-  });
-  return call ? fail('output before a closing cancel was issued', { op: call }) : null;
+  const eff = item.effects.find(unsettledAt(a, F.journal, F.outIdx));
+  if (eff) {
+    return fail('output before a closure settled or was acknowledged', eff);
+  }
+  const ret = releasedOpen(a, F, P, 'run').find((op) =>
+    !ackedBefore(a, F.journal, op, F.outIdx));
+  if (ret) {
+    return fail('output before a retained run\'s result was consumed',
+      { op: ret });
+  }
+  const call = releasedOpen(a, F, P, 'call', a.rootExit)
+    .find(uncancelledAt(a, F));
+  return call ? fail('output before a closing cancel was issued', { op: call })
+    : null;
+};
+
+// Whether run `op`'s result is journaled before Output and was consumed
+// within the cut.
+const ackedBefore = (a, journal, op, outIdx) => {
+  const n = runResult(journal, op);
+  return n?.idx < outIdx && consumedBy(a, n.idx);
+};
+
+// A closure still executing, or one settled (not retryably) whose result
+// was not acknowledged before Output.
+const unsettledAt = (a, journal, outIdx) => (e) =>
+  (e.entered && e.settled === null) || (e.settled !== 'retryable'
+    && e.entered !== null && !ackedBefore(a, journal, e.op, outIdx));
+
+// An owed call, not a compensation, with no executor cancel journaled
+// before Output, or whose journal's id the race did not consume. The
+// call is the first issue that journalOut makes a call or send of `op`;
+// a compensation, a send issued from K1's work on.
+const uncancelledAt = (a, F) => (op) => {
+  const iss = F.iss.find((i) => CALLS.has(i.cmd?.c) && i.cmd.op === op);
+  if (!iss || F.iss.some((i) => i.cmd?.c === 'send' && i.k1
+    && i.idx === iss.idx)) return false;
+  const c = F.journal.find((e) => e.e === 'cmd' && e.idx < F.outIdx
+    && isExecutorCancelCmd(e.cmd) && e.cmd.target === iss.idx);
+  const id = F.journal.find((e) => e.e === 'notif' && e.of === iss.idx
+    && isId(e.value));
+  return !(c && id && consumedBy(a, id.idx));
 };
 
 // =====================================================================
-// S25, S26: warnings. Kept: the aborted runs, the runs whose result was
-// consumed, and each warning's runs with the aborted and consumed sets at
-// its time; judged with the effects at attemptEnd.
+// S25, S26: warnings. Kept: the aborted runs, each consume by journal
+// index and position, and each warning's runs and position with the
+// aborted runs at its time; judged with the effects and journalOut at
+// attemptEnd. Which consumed entry is a run's result is journalOut's to
+// say, since a result may be consumed before its run is issued (review
+// mxv0g2vn-axsiar F3; R15 allows the positions, judged against journalOut).
 
 const warnClaim = (which) => ({
-  mut: { abort: ['aborted'], consume: ['done'], warn: ['warns'] },
-  fresh: () => ({ aborted: [], done: [], warns: [] }),
+  mut: { abort: ['aborted'], consume: ['cons'], warn: ['warns'] },
+  fresh: () => ({ aborted: [], cons: [], warns: [] }),
   event: (a, e) => {
-    if (e.t === 'abort' && !a.aborted.includes(e.op)) a.aborted.push(e.op);
-    if (e.t === 'consume') {
-      const cls = classify(a, e.entry);
-      if (cls.k === 'result' && ['run', 'call', 'attach'].includes(cls.c) && !a.done.includes(cls.op)) a.done.push(cls.op);
+    if (e.t === 'abort') a.aborted = addTo(a.aborted, e.op);
+    if (e.t === 'consume') a.cons.push({ idx: e.entryIdx, pos: e.pos });
+    if (e.t === 'warn' && e.which === which) {
+      a.warns.push({ runs: e.runs, aborted: a.aborted, pos: e.pos });
     }
-    if (e.t === 'warn' && e.which === which) a.warns.push({ runs: e.runs, aborted: [...a.aborted], done: [...a.done] });
   },
-  end: (a, item) => {
-    const entered = item.effects.filter((e) => e.entered).map((e) => e.op);
-    const named = (w) => w.runs.find((op) => !w.aborted.includes(op) || !entered.includes(op) || w.done.includes(op));
-    if (which === 1) {
-      if (a.warns.length > 1) return fail('first warning emitted twice');
-      const [w] = a.warns;
-      if (!w) return null;
-      if (!w.runs.length) return fail('first warning names no run');
-      const holding = item.effects.filter((e) => e.entered && e.settled === null && w.aborted.includes(e.op));
-      if (holding.some((e) => !w.runs.includes(e.op))) return fail('first warning omits an aborted run holding the attempt');
-      return named(w) ? fail('warning names a run it may not name') : null;
-    }
-    const all = a.warns.flatMap((w) => w.runs);
-    if (all.some((op, k) => all.indexOf(op) !== k)) return fail('second warning emitted twice for a run');
-    return a.warns.some(named) ? fail('warning names a run it may not name') : null;
-  },
+  end: (a, item) => (which === 1 ? firstWarning(a, item)
+    : secondWarnings(a, item)),
 });
+
+// A run a warning may not name: one not aborted before it, never
+// executed, or whose result the race consumed before it.
+const unnameable = (a, item) => {
+  const entered = item.effects.filter((e) => e.entered).map((e) => e.op);
+  const cons = consumedIn(a.cons, item.journalOut);
+  return (w) => w.runs.find((op) => !w.aborted.includes(op)
+    || !entered.includes(op) || resultPosIn(cons, op) < w.pos);
+};
+const NAMES_BAD = 'warning names a run it may not name';
+
+const firstWarning = (a, item) => {
+  if (a.warns.length > 1) return fail('first warning emitted twice');
+  const [w] = a.warns;
+  if (!w) return null;
+  if (!w.runs.length) return fail('first warning names no run');
+  const holding = item.effects.filter((e) => e.entered
+    && e.settled === null && w.aborted.includes(e.op));
+  if (holding.some((e) => !w.runs.includes(e.op))) {
+    return fail('first warning omits an aborted run holding the attempt');
+  }
+  return unnameable(a, item)(w) ? fail(NAMES_BAD) : null;
+};
+
+const secondWarnings = (a, item) => {
+  const all = a.warns.flatMap((w) => w.runs);
+  if (all.some((op, k) => all.indexOf(op) !== k)) {
+    return fail('second warning emitted twice for a run');
+  }
+  return a.warns.some(unnameable(a, item)) ? fail(NAMES_BAD) : null;
+};
 
 // =====================================================================
 

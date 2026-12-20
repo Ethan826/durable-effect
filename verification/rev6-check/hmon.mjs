@@ -4,7 +4,8 @@
 // (hrule*.mjs), with which monitors.test.mjs compares it on every
 // hand-built history. Its state is in hmon.base.mjs.
 
-import { same, add, drop, own, has, holdKey, heldBy, failer, condFailer,
+import { same, add, drop, put, own, has, holdKey, heldBy, failer,
+  condFailer, holdMiss, dropMiss,
   earlyFailer, resolveEarly, noteDelivery, freshH, M }
   from './hmon.base.mjs';
 import { onIssue } from './hmon.issue.mjs';
@@ -19,14 +20,6 @@ const FIBER_EVENTS = new Set(['deliver', 'interrupt', 'release', 'issue',
 const HANDLER = new Set(['clock', 'draw', 'rootExit']);
 const INTERRUPTS = new Set(['cancel', 'exit', 'closing']);
 
-// The fields every event carries (§4.1).
-const checkFields = (C, e) => {
-  if (TURN_FIELD.has(e.t) && e.turn === undefined) {
-    C.bad('fields', M.noTurn, e.pos);
-  }
-  if (e.t === 'issue' && !e.cause?.by) C.bad('fields', M.noCause, e.pos);
-};
-
 const isHandler = (e) => HANDLER.has(e.t)
   || (e.t === 'abort' && e.cause === 'interrupt');
 
@@ -35,7 +28,7 @@ const isHandler = (e) => HANDLER.has(e.t)
 const checkPlace = (C, e) => {
   const { h, bad } = C;
   const inNamed = h.t?.work && same(h.t.ref, e.turn);
-  if (TURN_FIELD.has(e.t) && e.turn !== undefined && !inNamed) {
+  if (TURN_FIELD.has(e.t) && !inNamed) {
     bad('H1.place', M.place, e.pos);
   }
   if (isHandler(e) && !h.t?.work) bad('H1.place', M.handler, e.pos);
@@ -104,11 +97,16 @@ const cancelMsg = (C, e) => {
   return h.exitInts.length ? M.cancelAfterExit : null;
 };
 
+// The losers of the fiber's races won so far: for each race one of whose
+// operations was delivered to the fiber, the other operation, sorted.
+const losersNow = (C, fiber) => (own(C.P.fib, fiber)?.races ?? [])
+  .flatMap((r) => r.filter((op, k) =>
+    C.h.deliveredTo.includes(holdKey(fiber, r[1 - k]))))
+  .sort();
+
 const raceMsg = (C, e) => {
-  const { h, P } = C;
-  const won = (own(P.fib, e.fiber)?.races ?? []).some((r) =>
-    r.some((op) => h.deliveredTo.includes(holdKey(e.fiber, op))));
-  if (!won) return M.raceWon;
+  const { h } = C;
+  if (!losersNow(C, e.fiber).length) return M.raceWon;
   return h.t?.work && h.raceOpen.includes(e.fiber) ? M.racePair : null;
 };
 
@@ -124,7 +122,10 @@ const noteCause = (C, e) => {
     h.closingInts = add(h.closingInts, e.fiber);
     h.closingOwed = drop(h.closingOwed, e.fiber);
   }
-  if (e.cause === 'race' && h.t?.work) h.raceOpen = add(h.raceOpen, e.fiber);
+  if (e.cause === 'race' && h.t?.work) {
+    h.raceOpen = add(h.raceOpen, e.fiber);
+    h.raceLosers = put(h.raceLosers, e.fiber, losersNow(C, e.fiber));
+  }
 };
 
 // An interruption (Terms), and what it owes (H4's same-turn rule).
@@ -209,14 +210,14 @@ const context = (a, e, P, off) => ({ h: { ...a.h }, P, e, jin: a.hjin,
   jinList: a.hjinList, bad: failer(a, off), cond: condFailer(a, off),
   early: earlyFailer(a, off),
   resolveEarly: (op, pos) => resolveEarly(a, op, pos),
-  delivered: (idx, pos) => noteDelivery(a, idx, pos),
+  delivered: (idx, pos, op) => noteDelivery(a, idx, pos, op),
+  missed: holdMiss(a, off), issued: dropMiss(a),
   consumed: (idx, pos) => { a.hcons = { ...a.hcons, [idx]: pos }; } });
 
 // One event: the step works on a shallow copy of the state and replaces
 // whatever it changes, so the state it was given is never changed.
 const event = (off) => (a, e, P) => {
   const C = context(a, e, P, off);
-  checkFields(C, e);
   checkPlace(C, e);
   const id = checkIdOwed(C, e);
   if (e.t === 'issue') onIssue(C, id.met);
@@ -236,7 +237,8 @@ const event = (off) => (a, e, P) => {
  */
 export const hClaim = (off = new Set()) => withShape(off, {
   fresh: () => ({ h: freshH(), hjin: {}, hjinList: [], hp: null,
-    hearly: null, hdel: {}, hcons: {}, hreal: [], hcond: [] }),
+    hearly: null, hdel: {}, hdelOp: {}, hcons: {}, hreal: [], hcond: [],
+    hdl: {} }),
   start: startH,
   event: event(off),
   end: endH(off),

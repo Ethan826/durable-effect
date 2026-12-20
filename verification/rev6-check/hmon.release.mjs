@@ -17,10 +17,13 @@ const wonRace = (C, fiber, op) => (own(C.P.fib, fiber)?.races ?? [])
 const interruptOk = (C, e) => C.h.interrupted.includes(e.fiber)
   && (own(C.P.fib, e.fiber)?.free ?? []).includes(e.op);
 
-// H4's holder and cause rules for a release.
+// H4's holder and cause rules for a release. A name issued before, even
+// one that is no operation (a sample's), is judged here; one not issued
+// yet is H7's or the holder rule's at the end (useEarly).
+const issuedName = (h, op) => has(h.ops, op) || h.named.includes(op);
 const releaseCause = (C, e) => {
   const { h, bad } = C;
-  if (has(h.ops, e.op) && !holds(C, e.fiber, e.op)) {
+  if (issuedName(h, e.op) && !holds(C, e.fiber, e.op)) {
     bad('H4.holder', M.holder, e.pos);
   }
   if (e.cause === 'race' && !wonRace(C, e.fiber, e.op)) {
@@ -31,13 +34,23 @@ const releaseCause = (C, e) => {
   }
 };
 
-// H5's race pairing: a race release follows its fiber's race interrupt.
+// H5's race pairing: a race release follows its fiber's race interrupt,
+// and names a loser of a race won when that interrupt came (F3 of gate
+// review mxmez3pn-u0kuph).
 const racePairing = (C, e) => {
   const { h } = C;
   if (e.cause !== 'race' || !h.t?.work) return;
-  if (!h.raceOpen.includes(e.fiber)) C.bad('H5.race', M.racePair, e.pos);
+  const open = h.raceOpen.includes(e.fiber);
+  if (!open) C.bad('H5.race', M.racePair, e.pos);
+  else if (!(own(h.raceLosers, e.fiber) ?? []).includes(e.op)) {
+    C.bad('H5.race', M.raceLoser, e.pos);
+  }
   h.raceOpen = drop(h.raceOpen, e.fiber);
 };
+
+// An interruption is answered only by a release with cause interrupt or
+// exit (F2 of gate review mxmez3pn-u0kuph).
+const ANSWERS = new Set(['interrupt', 'exit']);
 
 /** A release event (H4, H5, H3). */
 export const onRelease = (C, e) => {
@@ -47,6 +60,6 @@ export const onRelease = (C, e) => {
   releaseOwes(C, e);
   useEarly(C, e, 'H4.holder', M.holder);
   if (own(h.ops, e.op) !== 'd') h.ops = put(h.ops, e.op, 'r');
-  h.keep = drop(h.keep, holdKey(e.fiber, e.op));
+  if (ANSWERS.has(e.cause)) h.keep = drop(h.keep, holdKey(e.fiber, e.op));
   if (e.cause === 'exit') h.exitRel = add(h.exitRel, e.fiber);
 };

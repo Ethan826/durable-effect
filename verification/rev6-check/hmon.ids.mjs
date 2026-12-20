@@ -40,14 +40,20 @@ const idOwes = (C, idx, entryIdx) => {
     cmd: { c: 'cancelCall', target: idx, by: 'executor' } } : null;
 };
 
-// An id consumed outside the freeze, of a call or send of this attempt,
-// that may be its journal's first: it may record the id, and owe.
-const liveId = (C, of, k, first) => {
+// An id consumed outside the freeze that may be its journal's first
+// records the id (Terms, "Recorded"), whether or not its call or send was
+// issued yet (review mxuuxod1-uk8nkt F2).
+const recordId = (C, of, k, first) => {
   const { h } = C;
   h.idLive = put(h.idLive, of, add(idsOf(h.idLive, of), k));
   if (first) h.idFirst = add(h.idFirst, of);
+};
+
+// Such an id of a call or send this attempt issued before it also owes.
+const liveId = (C, of, k, first) => {
+  recordId(C, of, k, first);
   const owed = idOwes(C, of, k);
-  h.idOwed = owed && { ...owed, of, cond: first === null };
+  C.h.idOwed = owed && { ...owed, of, cond: first === null };
 };
 
 /** The race consumed id entry `k` of command `of`. */
@@ -55,8 +61,9 @@ export const consumeId = (C, of, k) => {
   const { h } = C;
   const first = firstness(C, of, k);
   h.idAll = put(h.idAll, of, add(idsOf(h.idAll, of), k));
-  if (!has(h.calls, of) || h.frozen || first === false) return;
-  liveId(C, of, k, first);
+  if (h.frozen || first === false) return;
+  if (has(h.calls, of)) liveId(C, of, k, first);
+  else recordId(C, of, k, first);
 };
 
 /**
@@ -74,9 +81,24 @@ export const recordedNow = (C, of) => {
 export const recordedIn = (h, journal, of) =>
   idsOf(h.idLive, of).includes(firstIdIn(journal, of));
 
-/** Whether a held condition on a first id holds in the journal. */
-export const condHolds = (journal) => (c) =>
-  c.ks.includes(firstIdIn(journal, c.of)) === (c.when === 'in');
+const OP_CMDS = new Set(['run', 'sleep', 'call', 'send', 'attach']);
+
+// Whether journal command `c.of` makes its result a journal turn's cause:
+// a command of a program operation, and not a run released before its
+// result was consumed (`c.rel`; Terms, "Journal turns").
+const causeIn = (journal, P, c) => {
+  const cmd = journal.find((x) => x.idx === c.of && x.e === 'cmd')?.cmd;
+  return !!cmd && OP_CMDS.has(cmd.c) && has(P.ops, cmd.op)
+    && !(cmd.c === 'run' && c.rel.includes(cmd.op));
+};
+
+/**
+ * Whether a held condition holds in the journal: on a first id, or (kind
+ * "cause") that a journal turn's entry is no cause.
+ */
+export const condHolds = (journal, P) => (c) => (c.kind === 'cause'
+  ? !causeIn(journal, P, c)
+  : c.ks.includes(firstIdIn(journal, c.of)) === (c.when === 'in'));
 
 // The call or send that `op` names, if this attempt issued one.
 const callOf = (h, op) => Object.keys(h.calls).map(Number)

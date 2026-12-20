@@ -83,14 +83,11 @@ export const isSampleCmd = (cmd) => cmd?.c === 'run' && cmd.op === 'sample';
 const journalCmd = (jmap, idx) =>
   (jmap.get(idx)?.e === 'cmd' ? jmap.get(idx).cmd : null);
 
-// An event with its position, an issue's command (its own, else the
-// journal's) and a consume's entry as journalOut holds it, so that every
-// turn's cause, and K1, come from the persisted journal (F1). The entry
-// the consume itself carried is kept as `carried`, for H1 to compare.
+// An event with its position, and a consume's entry as journalOut holds
+// it, so that every turn's cause, and K1, come from the persisted journal
+// (F1). The entry the consume itself carried is kept as `carried`, for H1
+// to compare.
 const withContents = (jmap) => (e, pos) => {
-  if (e.t === 'issue') {
-    return { ...e, pos, cmd: e.cmd ?? journalCmd(jmap, e.cmdIdx) };
-  }
   if (e.t !== 'consume') return { ...e, pos };
   return { ...e, pos, carried: e.entry,
     entry: jmap.get(e.entryIdx) ?? null };

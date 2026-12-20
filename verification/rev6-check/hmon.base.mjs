@@ -11,6 +11,8 @@
 // keyed by an operation name are read through `own`, so that a name an
 // object inherits (`constructor`) is not taken for an entry (F5).
 
+import { M } from './hmon.msg.mjs';
+
 /** Whether a value is an invocation id. */
 export const isId = (v) =>
   !!v && typeof v === 'object' && 'invocationId' in v;
@@ -75,84 +77,14 @@ export const firstIdIn = (entries, of) => entries
   .filter((x) => x.e === 'notif' && x.of === of && isId(x.value))
   .reduce((m, x) => Math.min(m, x.idx), Infinity);
 
-// H's messages; each names the invariant it breaks (H1 to H7).
-const M_H1 = {
-  noTurn: 'H1: event has no turn field',
-  foreign: 'H1: a violation of kind foreign',
-  afterEnd: 'H1: event after an output or suspended end',
-  consume: 'H1: consumed entry differs from the journal',
-  place: 'H1: event outside the work of the turn it names',
-  handler: "H1: handler event outside every turn's work",
-  firstIssue: "H1: a turn's first issue is not its own sample",
-  owner: 'H1: sample applied for a turn that did not issue it',
-  deadlinePlace: 'H1: deadline sleep is not the next issue after its run',
-  linkPlace:
-    "H1: next link outside the turn of the previous link's completion",
-  cause: 'H1: journal turn caused by an entry that is no cause',
-  latch: 'H1: turn taken after closing latched',
-  local: "H1: local turn other than closing's one",
-  noLocal: "H1: output without closing's local turn",
-  unclosed: 'H1: closing latched without its local turn',
-  mismatch: 'H1: end marked mismatch matches the journal',
-};
-const M_H23 = {
-  noCause: 'H2: issue has no cause',
-  by: 'H2: cause does not fit the command',
-  sample: 'H2: sample issue is not a sample for no fiber',
-  stmt: 'H2: command matches no statement of its fiber',
-  twice: 'H2: statement issued twice',
-  link: 'H2: link does not continue its sleep',
-  linkTwice: 'H2: two next links for one completion',
-  linkMissing: 'H2: next link not issued',
-  deadline: 'H2: deadline sleep does not fit its run',
-  deadlineMissing: 'H2: run issued without its deadline sleep',
-  missing: 'H3: owed command not issued',
-  unowed: 'H3: command issued that nothing owes',
-  output: 'H3: output with a released call not cancelled',
-  sendResult: 'H3: result notification of a send',
-};
-const M_H45 = {
-  early: 'H7: operation used before its first issue',
-  holder: 'H4: release of an operation the fiber does not hold',
-  race: "H4: race release without the race's winner",
-  interrupt: 'H4: interrupt release the fiber could not make',
-  exit: 'H4: event of a fiber after its exit release',
-  sameTurn: 'H4: interrupted fiber kept an operation past the turn',
-  held: 'H4: output with an operation still held',
-  timeout: 'H5: timeout interrupt',
-  cancel: "H5: cancel interrupt not of the root in K1's work",
-  cancelTwice: 'H5: two cancel interrupts',
-  cancelAfterExit: 'H5: cancel interrupt after an exit interrupt',
-  exitFiber: 'H5: exit interrupt of the root or a daemon',
-  exitTwice: 'H5: two exit interrupts of a fiber',
-  rootAfterExit: 'H5: root event after an exit interrupt',
-  closing: 'H5: closing interrupt closing may not make',
-  closingTwice: 'H5: fiber interrupted twice at closing',
-  closingMissing:
-    'H5: fiber holding an operation not interrupted at closing',
-  raceWon: 'H5: race interrupt without a race won',
-  racePair: 'H5: race interrupts and releases do not pair',
-};
-const M_H6 = {
-  latched: 'H6: delivery or start after closing latched',
-  deliverTurn: 'H6: delivery outside a journal turn',
-  deliverEntry: "H6: delivery does not match its turn's entry",
-  deliverHolder: 'H6: delivery to a fiber that does not hold the operation',
-  deliverTwice: 'H6: two deliveries in one turn',
-  deliverLink: 'H6: delivery of a sleep link before the last',
-  deliverMissing: 'H6: journal turn did not deliver its entry',
-  refused: 'H6: refused start outside closing',
-  dropped: 'H6: journal turn for a result its holder had released',
-};
-
-/** H's messages; each names the invariant it breaks (H1 to H7). */
-export const M = { ...M_H1, ...M_H23, ...M_H45, ...M_H6 };
+/** H's messages (hmon.msg.mjs). */
+export { M };
 
 /**
  * H's rules in the order H reports them, so that failures the end finds
  * together are reported as H reports them.
  */
-export const RULE_ORDER = ['fields', 'H2.by', 'H1.foreign', 'H1.afterEnd',
+export const RULE_ORDER = ['H2.by', 'H1.foreign', 'H1.afterEnd',
   'H1.consume', 'H1.sampleOwner', 'H1.sample', 'H1.place', 'H1.deadline',
   'H1.link', 'H1.cause', 'H1.latch', 'H1.local', 'H1.mismatch', 'H2.sample',
   'H2.stmt', 'H2.link', 'H2.deadline', 'H3.extra', 'H3.id', 'H3.release',
@@ -175,8 +107,21 @@ const failure = (msg, pos) => ({ msg, detail: { pos } });
  */
 export const failer = (a, off) => (rule, msg, pos) => {
   if (isOff(off, rule)) return;
-  if (!a.hp || pos < a.hp.pos) a.hp = { pos, rule, f: failure(msg, pos) };
+  const tie = a.hp && pos === a.hp.pos && rank(rule) < rank(a.hp.rule);
+  if (!a.hp || pos < a.hp.pos || tie) {
+    a.hp = { pos, rule, f: failure(msg, pos) };
+  }
 };
+
+/** A rule's place in H's order, which breaks ties of position. */
+export const rank = (rule) => RULE_ORDER.indexOf(rule);
+
+/**
+ * The earliest of failures { pos, rule, f }, ties going to the rule H
+ * lists first, or null (de-21 ruling 4).
+ */
+export const earliestRanked = (found) => found.filter(Boolean)
+  .sort((x, y) => x.pos - y.pos || rank(x.rule) - rank(y.rule))[0] ?? null;
 
 /**
  * Records a failure at `pos` that holds only if the journal's first id
@@ -185,8 +130,7 @@ export const failer = (a, off) => (rule, msg, pos) => {
  */
 export const condFailer = (a, off) => (rule, msg, pos, cond) => {
   if (isOff(off, rule)) return;
-  a.hcond = [...a.hcond, { rule, msg, pos, of: cond.of, ks: cond.ks,
-    when: cond.when }];
+  a.hcond = [...a.hcond, { rule, msg, pos, ...cond }];
 };
 
 /**
@@ -206,13 +150,34 @@ export const earlyFailer = (a, off) => (op, rule, msg, pos) => {
 /**
  * A release or delivery of an operation not issued yet (H7, or H4's
  * holder rule or H6's, `rule` and `msg`, if it is never issued within
- * the cut): only its first use is recorded.
+ * the cut): only its first use is recorded. Any earlier issue of the
+ * name counts, a sample's or a deadline sleep's included (`h.named`), as
+ * H's other half counts it (review mxv0g2vn-axsiar, R17).
  */
 export const useEarly = (C, e, rule, msg) => {
   const { h } = C;
-  if (has(h.ops, e.op) || has(h.early, e.op)) return;
+  if (h.named.includes(e.op) || has(h.early, e.op)) return;
   h.early = put(h.early, e.op, 'open');
   C.early(e.op, rule, msg, e.pos);
+};
+
+/**
+ * Holds a command H2 owes, missed where its work closed at `pos`, until
+ * it is issued (cut bookkeeping beside the state): a run's deadline sleep
+ * (key "dl:<run>") or a sleep's next link (key "ln:<prev>"). Issued later,
+ * it is H1's misplacement and not H2's missing command (de-21).
+ */
+export const holdMiss = (a, off) => (key, pos) => {
+  const rule = key.startsWith('dl:') ? 'H2.deadline' : 'H2.link';
+  if (!isOff(off, rule) && !has(a.hdl, key)) {
+    a.hdl = { ...a.hdl, [key]: pos };
+  }
+};
+
+/** Drops the miss held under `key`, whose command came. */
+export const dropMiss = (a) => (key) => {
+  const other = ([k]) => k !== key;
+  a.hdl = Object.fromEntries(Object.entries(a.hdl).filter(other));
 };
 
 /** Notes the first issue of `op` at `pos`, if its use came earlier. */
@@ -227,8 +192,12 @@ export const resolveEarly = (a, op, pos) => {
  * the position is cut bookkeeping (rulings 9 and R23(b)); keys are entry
  * indices, which JSON keeps in ascending order.
  */
-export const noteDelivery = (a, idx, pos) => {
-  if (!has(a.hdel, idx)) a.hdel = { ...a.hdel, [idx]: pos };
+export const noteDelivery = (a, idx, pos, op) => {
+  if (has(a.hdel, idx)) return;
+  a.hdel = { ...a.hdel, [idx]: pos };
+  // The op delivered for a command not seen online, for the end to
+  // compare with journalOut's command (de-21).
+  if (op !== undefined) a.hdelOp = { ...a.hdelOp, [idx]: op };
 };
 
 /** The state of one attempt, before its first event. */
@@ -239,8 +208,10 @@ export const freshH = () => ({
   ops: {}, early: {}, stmt: [], sleepSum: {}, lastSleep: {},
   linkEarly: [], linkPrevs: [], runs: {}, dlDone: [], dlOwed: [],
   prevIssue: null, cmds: {}, consumed: {}, calls: {}, attachOf: {},
-  idAll: {}, idLive: {}, idFirst: [], completed: [], relSeen: [],
+  idAll: {}, idLive: {}, idFirst: [], completed: [], resultsOf: [],
+  relSeen: [], named: [],
   relCalls: [], cancelled: [], idOwed: null, relOwed: [], keep: [],
-  raceOpen: [], closingOwed: [], closingInts: [], exitInts: [],
+  raceOpen: [], raceLosers: {}, closingOwed: [], closingInts: [],
+  exitInts: [],
   exitRel: [], interrupted: [], deliveredTo: [],
 });

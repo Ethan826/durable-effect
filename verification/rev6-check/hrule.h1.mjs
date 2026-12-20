@@ -1,7 +1,8 @@
-// H1, placement (HISTORY.md, "Why each event happened"), and the fields'
-// presence. Each rule compares a recorded field with the turn, sample and
-// consume events, the journal, `rootExit` and the attempt's end, and
-// returns its earliest failure or null.
+// H1, placement (HISTORY.md, "Why each event happened"). Each rule
+// compares a recorded field with the turn, sample and consume events, the
+// journal, `rootExit` and the attempt's end, and returns its earliest
+// failure or null. H0 has decoded the history, so every field the format
+// lists is present (de-21).
 
 import { fail, earliest, same, isId, workAt, isSampleCmd, stopsIn,
   causeEntry } from './hrule.index.mjs';
@@ -10,15 +11,6 @@ const TURN_FIELD = new Set(['deliver', 'interrupt', 'release']);
 const HANDLER = new Set(['clock', 'draw', 'rootExit']);
 const PLACED_ISSUE = new Set(['fiber', 'release']);
 const OP_CMDS = new Set(['run', 'sleep', 'call', 'send', 'attach']);
-
-/** All the new fields are required (approved design §4.1). */
-export const fields = (I) => earliest(I.ev.map((e) => {
-  if (TURN_FIELD.has(e.t) && e.turn === undefined) {
-    return fail('H1: event has no turn field', e.pos);
-  }
-  return e.t === 'issue' && !e.cause?.by
-    ? fail('H2: issue has no cause', e.pos) : null;
-}));
 
 /** Terms, "Foreign resumes are out of scope". */
 export const foreign = (I) => earliest(I.ev.map((e) =>
@@ -36,23 +28,22 @@ export const afterEnd = (I) => (!I.stops
   : null);
 
 // What H1 compares of a consumed entry: its kind, the command it answers
-// and its value.
+// and its value. The journal may hold no entry at that index (null).
 const entryForm = (x) => ({ e: x?.e ?? null, of: x?.of ?? null,
   v: x?.value ?? null });
 
 /**
- * F1: a consume that carries its entry carries the one journalOut holds
- * at that index. H reads every turn's cause, and K1, from journalOut.
+ * F1: a consume carries the entry journalOut holds at that index. H reads
+ * every turn's cause, and K1, from journalOut.
  */
 export const consume = (I) => earliest(I.ev.map((e) =>
-  (e.t === 'consume' && e.carried !== undefined
-    && !same(entryForm(e.carried), entryForm(e.entry))
+  (e.t === 'consume' && !same(entryForm(e.carried), entryForm(e.entry))
     ? fail('H1: consumed entry differs from the journal', e.pos) : null)));
 
 // The turn an event names: its `turn` field, or its cause's turn.
-const named = (e) => (e.t === 'issue' ? e.cause?.turn : e.turn);
-const placed = (e) => TURN_FIELD.has(e.t) && e.turn !== undefined
-  || (e.t === 'issue' && PLACED_ISSUE.has(e.cause?.by));
+const named = (e) => (e.t === 'issue' ? e.cause.turn : e.turn);
+const placed = (e) => TURN_FIELD.has(e.t)
+  || (e.t === 'issue' && PLACED_ISSUE.has(e.cause.by));
 const handlerEvent = (e) => HANDLER.has(e.t)
   || (e.t === 'abort' && e.cause === 'interrupt');
 
@@ -71,10 +62,11 @@ export const place = (I) => earliest(I.ev.map((e) => {
 }));
 
 // A first or journal turn's first issue is its own sample, caused by it,
-// unless the attempt stops before any issue.
+// unless the attempt stops before any issue. A sample never issued is
+// still owed at the attempt's end, where H places its failure.
 const firstIssueIsSample = (I, t) => {
   const iss = I.ev.find((e) => e.pos > t.pos && e.t === 'issue');
-  if (!iss) return stopsIn(I, t.pos, I.ev.length) ? null : t.pos;
+  if (!iss) return stopsIn(I, t.pos, I.ev.length) ? null : I.ev.length;
   const own = t.sample?.pos === iss.pos
     && same(iss.cause, { by: 'sample', turn: t.ref });
   return own ? null : iss.pos;

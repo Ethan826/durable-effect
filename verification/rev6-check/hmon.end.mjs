@@ -6,7 +6,7 @@
 // entry differs from it (F1) is found here, and so is the journal's first
 // id of each command, on which held conditions turn (F2).
 
-import { same, isId, isOff, stopsAt, own, M, RULE_ORDER }
+import { same, isId, isOff, stopsAt, own, has, M, earliestRanked }
   from './hmon.base.mjs';
 import { closeWork } from './hmon.events.mjs';
 import { recordedIn, condHolds } from './hmon.ids.mjs';
@@ -26,7 +26,7 @@ const mismatchReal = (a) => a.hreal.some((r) => r.from <= a.cut
 // as its journal's first is owed only if it is (F2).
 const idStillOwed = (C) => {
   const ob = C.h.idOwed;
-  return !!ob && (!ob.cond || condHolds(C.journal)({ of: ob.of,
+  return !!ob && (!ob.cond || condHolds(C.journal, C.P)({ of: ob.of,
     ks: [ob.entryIdx], when: 'in' }));
 };
 
@@ -43,30 +43,40 @@ const endOwed = (C, a, stops) => {
 const entryForm = (x) => ({ e: x?.e ?? null, of: x?.of ?? null,
   v: x?.value ?? null });
 
+// The earliest position, within the cut, among `table`'s entries (index
+// to position) that `bad` picks, as a failure of `rule`, else null.
+const firstBad = (a, table, bad, rule, msg) => {
+  const pos = Object.entries(table).filter(([, p]) => p <= a.cut)
+    .filter(([idx]) => bad(Number(idx))).map(([, p]) => p)
+    .reduce((m, p) => Math.min(m, p), Infinity);
+  return pos === Infinity ? null : { pos, rule, f: failure(msg, pos) };
+};
+
+const failure = (msg, pos) => ({ msg, detail: { pos } });
+
 // F1: each consume within the cut carried the entry journalOut holds at
 // its index (its kind, the command it answers and its value).
-const forgedConsume = (C, a) => Object.entries(a.hcons)
-  .filter(([, pos]) => pos <= a.cut).some(([idx]) => {
-    const j = C.journal.find((x) => x.idx === Number(idx));
-    const c = own(C.h.consumed, idx);
-    return !same(entryForm(j), { e: c.e, of: c.of, v: c.v });
-  });
+const forgedAt = (C, a) => (idx) => {
+  const j = C.journal.find((x) => x.idx === idx);
+  const c = own(C.h.consumed, idx);
+  return !same(entryForm(j), { e: c.e, of: c.of, v: c.v });
+};
 
 // H6, F4: each delivery carried entry N as the journal holds it, as well
 // as the race consumed it (compared when the delivery was made).
 const opIn = (C, idx) => own(C.h.cmds, idx)?.op ?? own(C.jin, idx)?.op
   ?? C.journal.find((x) => x.idx === idx)?.cmd?.op;
-const journalAgrees = (C) => (idx) => {
+// A delivered op kept for a command not seen online names that command's
+// op in journalOut.
+const opAgrees = (C, a, j) => !has(a.hdelOp, j.idx)
+  || opIn(C, j.of) === own(a.hdelOp, j.idx);
+
+const journalAgrees = (C, a) => (idx) => {
   const j = C.journal.find((x) => x.idx === idx);
   const c = own(C.h.consumed, idx);
   return j?.e === 'notif' && !isId(j.value) && same(j.value, c?.v)
-    && opIn(C, j.of) === opIn(C, c?.of);
+    && opIn(C, j.of) === opIn(C, c?.of) && opAgrees(C, a, j);
 };
-
-// The entries delivered within the cut: the predicate reads the trace
-// only up to end.at, so a delivery after it is not judged (R1).
-const withinCut = (a) => Object.entries(a.hdel)
-  .filter(([, pos]) => pos <= a.cut).map(([idx]) => Number(idx));
 
 // Closing's local turn: an output end has it, and so does an attempt that
 // latched closing and did not stop (F8; a suspended end is no stop).
@@ -106,9 +116,6 @@ const endOutput = (C, a, item) => {
   if (output && uncancelled(C)) bad('H3.output', M.output);
   if (sendResult(C.journal)) bad('H3.sendResult', M.sendResult);
   if (output && !h.anyViol && stillHeld(C)) bad('H4.output', M.held);
-  if (!withinCut(a).every(journalAgrees(C))) {
-    bad('H6.deliver', M.deliverEntry);
-  }
 };
 
 // The earliest use of an op before its issue, if within the cut: H7 if
@@ -122,19 +129,33 @@ const earlyFailure = (a) => {
   return f && { pos: e.pos, rule: h7 ? 'H7' : e.rule, f };
 };
 
-// The held conditions on first ids that hold, within the cut (F2).
-const condFailure = (a, journal) => a.hcond.filter((c) => c.pos <= a.cut)
-  .filter(condHolds(journal)).map((c) => ({ pos: c.pos, rule: c.rule,
-    f: { msg: c.msg, detail: { pos: c.pos } } }))[0] ?? null;
+// The held conditions that hold, within the cut (F2, and a journal turn's
+// cause on a command not seen online).
+const condFailures = (a, journal, P) => a.hcond
+  .filter((c) => c.pos <= a.cut).filter(condHolds(journal, P))
+  .map((c) => ({ pos: c.pos, rule: c.rule, f: failure(c.msg, c.pos) }));
 
-// The earliest failure held during the attempt that lies within the cut.
-const heldFailure = (a, journal) => {
-  const normal = a.hp && a.hp.pos <= a.cut ? a.hp : null;
-  return [normal, earlyFailure(a), condFailure(a, journal)]
-    .filter(Boolean).sort((x, y) => x.pos - y.pos)[0] ?? null;
-};
+// The deadline sleeps and next links missed where their work closed, and
+// never issued after.
+const missFailure = ([key, pos]) => (key.startsWith('dl:')
+  ? { pos, rule: 'H2.deadline', f: failure(M.deadlineMissing, pos) }
+  : { pos, rule: 'H2.link', f: failure(M.linkMissing, pos) });
+const deadlineFailures = (a) => Object.entries(a.hdl)
+  .filter(([, pos]) => pos <= a.cut).map(missFailure);
 
-const rank = (rule) => RULE_ORDER.indexOf(rule);
+// The failures held during the attempt that lie within the cut.
+const heldFailures = (a, journal, P) => [a.hp && a.hp.pos <= a.cut ? a.hp
+  : null, earlyFailure(a), ...condFailures(a, journal, P),
+...deadlineFailures(a)];
+
+// The failures the journal shows at the consumes and deliveries made
+// within the cut: a consume whose entry differs from journalOut's (F1), a
+// delivery whose entry differs from it (H6, F4; R1: only within the cut).
+const journalFailures = (C, a, off) => [
+  isOff(off, 'H1.consume') ? null
+    : firstBad(a, a.hcons, forgedAt(C, a), 'H1.consume', M.consume),
+  isOff(off, 'H6.deliver') ? null : firstBad(a, a.hdel,
+    (idx) => !journalAgrees(C, a)(idx), 'H6.deliver', M.deliverEntry)];
 
 /** The H monitor's attempt start: the journal it replays. */
 export const startH = (a, item) => {
@@ -144,36 +165,42 @@ export const startH = (a, item) => {
       key: x.cmd.key ?? null }]));
 };
 
-// The failures the end itself finds, in H's order.
-const endFound = (off, a, item, C0) => {
-  const found = [];
+// The end's own records of failures, each at the attempt's end: the
+// position after the last event within the cut, where H's predicate
+// places what is still owed there.
+const endRecorder = (off, a, C0, found) => {
+  const end = a.cut + 1;
   const bad = (rule, msg) => {
-    if (!isOff(off, rule)) found.push({ rule, msg });
+    if (!isOff(off, rule)) found.push({ rule, pos: end, f: failure(msg, end) });
   };
   const cond = (rule, msg, pos, c) => {
-    if (condHolds(C0.journal)(c)) bad(rule, msg);
+    if (condHolds(C0.journal, C0.P)(c)) bad(rule, msg);
   };
-  const C = { ...C0, bad, cond };
+  const missed = (key) => (key.startsWith('dl:')
+    ? bad('H2.deadline', M.deadlineMissing) : bad('H2.link', M.linkMissing));
+  return { ...C0, bad, cond, missed };
+};
+
+// The failures the end itself finds.
+const endFound = (off, a, item, C0) => {
+  const found = [];
+  const C = endRecorder(off, a, C0, found);
   endOwed(C, a, stopsAt(item.end));
   endShape(C, a, item);
   endOutput(C, a, item);
-  return found.sort((x, y) => rank(x.rule) - rank(y.rule))[0] ?? null;
+  return found;
 };
 
 /**
- * The H monitor's verdict at an attempt's end, `off` rules removed. A
- * consume whose entry differs from the journal is reported before a held
- * failure of a later rule, as H reports rules in order: the monitor read
- * the forged entry online, and what it held after it may be its echo.
+ * The H monitor's verdict at an attempt's end, `off` rules removed: the
+ * earliest failure, held during the attempt or found now, ties going to
+ * the rule H lists first, as H's predicate reports (de-21 ruling 4). A
+ * consume whose entry differs from the journal comes before anything the
+ * monitor held after it from the entry it carried.
  */
 export const endH = (off) => (a, item, P) => {
   const C = { h: { ...a.h }, P, jin: a.hjin, journal: item.journalOut };
-  const forged = !isOff(off, 'H1.consume') && forgedConsume(C, a);
-  const held = heldFailure(a, item.journalOut);
-  if (forged && !(held && rank(held.rule) < rank('H1.consume'))) {
-    return { msg: M.consume, detail: {} };
-  }
-  if (held) return held.f;
-  const first = endFound(off, a, item, C);
-  return first ? { msg: first.msg, detail: {} } : null;
+  return earliestRanked([...heldFailures(a, item.journalOut, P),
+    ...journalFailures(C, a, off), ...endFound(off, a, item, C)])?.f
+    ?? null;
 };

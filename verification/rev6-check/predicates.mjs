@@ -31,7 +31,7 @@
 //   journal, the program and the other events, so these statements do not
 //   guard against labels H rejects.
 
-import { hAttempt } from './hrule.mjs';
+import { hCheck } from './hrule.mjs';
 
 // ---------------------------------------------------------------- generic
 
@@ -269,9 +269,16 @@ const resultConsumePos = (I, op) => minPos(I.consumes
     && RESULT_CMDS.has(c.cls.cmd.c))
   .map((c) => c.pos));
 
-const idConsumePos = (I, cmdIdx) => minPos(I.consumes
-  .filter((c) => c.cls.kind === 'id' && c.entry.of === cmdIdx)
-  .map((c) => c.pos));
+// Where the race consumed the journal's first id notification of command
+// `cmdIdx` (HISTORY.md, Terms, "Recorded"), else Infinity. A later id of
+// the same command records nothing (de-21).
+const isIdOf = (cmdIdx) => (e) => e.e === 'notif' && e.of === cmdIdx
+  && isIdValue(e.value);
+const idConsumePos = (I, cmdIdx) => {
+  const first = I.att.journalOut.filter(isIdOf(cmdIdx))
+    .reduce((m, e) => Math.min(m, e.idx), Infinity);
+  return consumePosOf(I, first);
+};
 
 const opIssue = (I, op, kinds = DURABLE) =>
   I.issues.find((i) => i.cmd?.op === op && kinds.has(i.cmd.c)) ?? null;
@@ -757,13 +764,27 @@ const noCauseSkipped = (I) => firstFailure(journalSegments(I), (seg) => {
   return skipped ? fail('turn skipped a queued cause', { turn: seg.start, skipped }) : null;
 });
 
-const S7 = perAttempt((I) => checks(
+// The attempt's index with its trace cut at end.at, for a statement that
+// judges only what happened within the attempt (de-21: S7 read the events
+// after the cut).
+const cutIndexes = new WeakMap();
+const withinCut = (I) => {
+  if (!cutIndexes.has(I.att)) {
+    const att = { ...I.att, trace: I.att.trace.slice(0, I.cut + 1) };
+    cutIndexes.set(I.att, buildIndex({ program: I.program }, att));
+  }
+  return cutIndexes.get(I.att);
+};
+
+const S7checks = (I) => checks(
   () => firstTurnFirst(I),
   () => turnsInQueueOrder(I),
   () => noCauseSkipped(I),
   () => localOnlyInClosing(I),
   () => firstFailure(matchTurns(I), (m) => turnTakesItsCause(I, m)),
-  () => deliveriesInJournalTurns(I)));
+  () => deliveriesInJournalTurns(I));
+
+const S7 = perAttempt((I) => S7checks(withinCut(I)));
 
 // -------------------------------------------------------------- S8 clock
 
@@ -922,10 +943,20 @@ const releasedAddsNothing = (I) => firstFailure([...I.releases], ([op, r]) => {
   return late ? fail('released operation delivered or continued', { op, late }) : null;
 });
 
+// The kind of statement that declares operation `op`; none for an
+// operation the program does not declare, whose release H judges (de-21,
+// review mxuzcp70-rd6nzt F5: the statements threw on reading it).
+const stmtKind = (I, op) => I.prog.ops.get(op)?.stmt.s;
+// The releases, as [op, pos], of operations declared by an `s` statement.
+const releasedOfKind = (I, s) => [...I.releases]
+  .filter(([op]) => stmtKind(I, op) === s);
+// A release whose operation's result was not consumed before it.
+const unconsumedAt = (I) => ([op, r]) => !(resultConsumePos(I, op) < r);
+
 const releasedSleepNoCredit = (I) => {
-  const sleeps = [...I.releases].filter(([op]) => I.prog.ops.get(op).stmt.s === 'sleep');
-  const from = minPos(sleeps.map(([, r]) => r));
-  return firstFailure(clockFacts(I).reads.filter((r) => r.e.pos > from), withinP6);
+  const from = minPos(releasedOfKind(I, 'sleep').map(([, r]) => r));
+  const reads = clockFacts(I).reads.filter((r) => r.e.pos > from);
+  return firstFailure(reads, withinP6);
 };
 
 const P8 = clockClaim((I) => checks(
@@ -1715,9 +1746,9 @@ const retainedRun = (I, op, r) => {
     : fail('output written before a retained run\'s result was consumed', { op });
 };
 
-const S17 = perAttempt((I) => firstFailure([...I.releases].filter(([op, r]) =>
-  I.prog.ops.get(op).stmt.s === 'run' && !(resultConsumePos(I, op) < r)),
-([op, r]) => retainedRun(I, op, r)));
+const S17 = perAttempt((I) => firstFailure(
+  releasedOfKind(I, 'run').filter(unconsumedAt(I)),
+  ([op, r]) => retainedRun(I, op, r)));
 
 // ----------------------------------------------------------------- S18
 
@@ -1747,18 +1778,25 @@ const abortsJustified = (I) => firstFailure(I.aborts, (a) => {
   return why ? fail(why, a) : null;
 });
 
-const abortedWhenDue = (I) => {
-  const aborted = (op) => I.aborts.some((a) => a.op === op);
-  const runs = [...I.releases].filter(([op, r]) =>
-    I.prog.ops.get(op).stmt.s === 'run'
-    && !(resultConsumePos(I, op) < r) && r <= I.cut);
-  const fromRelease = runs.find(([op]) => !aborted(op));
-  if (fromRelease) return fail('interrupted fiber\'s run not aborted', fromRelease);
-  const dueByDeadline = [...new Set(I.deadlineRun.values())].find((op) => {
+// A run whose deadline was consumed within the cut, before its result,
+// and that was not aborted.
+const dueByDeadline = (I, aborted) => [...new Set(I.deadlineRun.values())]
+  .find((op) => {
     const q = deadlineConsumePos(I, op);
     return q <= I.cut && !(resultConsumePos(I, op) < q) && !aborted(op);
   });
-  return dueByDeadline ? fail('run past its consumed deadline not aborted', dueByDeadline) : null;
+
+const abortedWhenDue = (I) => {
+  const aborted = (op) => I.aborts.some((a) => a.op === op);
+  const byCut = ([, r]) => r <= I.cut;
+  const runs = releasedOfKind(I, 'run').filter(unconsumedAt(I))
+    .filter(byCut);
+  const fromRelease = runs.find(([op]) => !aborted(op));
+  if (fromRelease) {
+    return fail('interrupted fiber\'s run not aborted', fromRelease);
+  }
+  const due = dueByDeadline(I, aborted);
+  return due ? fail('run past its consumed deadline not aborted', due) : null;
 };
 
 const newResult = (att, op) => {
@@ -2004,8 +2042,9 @@ const outputWaited = (I) => {
 const closingCancelsCalls = (I) => {
   const out = outputEntry(I.att.journalOut)?.idx ?? Infinity;
   const comps = compensations(I);
-  const owed = [...I.releases].filter(([op, r]) => r > I.rootExit
-    && I.prog.ops.get(op).stmt.s === 'call' && !(resultConsumePos(I, op) < r));
+  const afterExit = ([, r]) => r > I.rootExit;
+  const owed = releasedOfKind(I, 'call').filter(afterExit)
+    .filter(unconsumedAt(I));
   return firstFailure(owed, ([op]) => {
     const iss = opIssue(I, op, new Set(['call', 'send']));
     if (!iss || comps.has(iss.cmdIdx)) return null;
@@ -2019,8 +2058,7 @@ const closingCancelsCalls = (I) => {
 // M14: Output waits until every retained run's result has been consumed.
 const retainedConsumed = (I) => {
   const out = outputEntry(I.att.journalOut)?.idx ?? Infinity;
-  const retained = [...I.releases].filter(([op, r]) =>
-    I.prog.ops.get(op).stmt.s === 'run' && !(resultConsumePos(I, op) < r));
+  const retained = releasedOfKind(I, 'run').filter(unconsumedAt(I));
   return firstFailure(retained, ([op]) => {
     const notif = resultJournaledBefore(I.att.journalOut, op, out);
     return notif && consumePosOf(I, notif.idx) <= I.cut ? null
@@ -2095,32 +2133,44 @@ const S26 = perAttempt((I) => {
 
 const P = (id, statement, spec) => ({ id, statement, spec, check: runSpec(spec) });
 
-// H (hrule.mjs) judges each attempt alone.
-const Hof = (off) => perAttempt((I) => hAttempt(off)(I.program, I.att));
+// H (hrule.mjs) decodes the whole history (H0), then judges each attempt
+// that decoded alone.
 const Pair = (id, statement, check) => ({ id, statement, check });
 
-/** One predicate per checked statement of #48 part 2. */
-export const predicates = [
-  P('S1', 'Same inputs, same trace up to the common cut (across attempts)', S1),
+// The predicates in three named parts, each within the house limits
+// (review mxuzcp70-rd6nzt F6), joined below in the list's old order.
+// Replay, the race, turns and the clock.
+const REPLAY_AND_CLOCK = [
+  P('S1', 'Same inputs, same trace up to the common cut'
+    + ' (across attempts)', S1),
   P('S2', 'Replay issues the journal\'s commands in order', S2),
-  P('S3', 'A violation is at the same position in attempts with the same inputs', S3),
+  P('S3', 'A violation is at the same position in attempts with the'
+    + ' same inputs', S3),
   P('S4', 'One race; its members only; at most one delivery per turn', S4),
-  P('S6', 'Next transition: no spurious blocked violation; quiet while frozen', S6),
+  P('S6', 'Next transition: no spurious blocked violation; quiet while'
+    + ' frozen', S6),
   P('S7', 'One cause per turn, taken from the head of the cause queue', S7),
   P('S8.P2', 'L never decreases', P2),
-  P('S8.P3P9', 'Credited links sum to the rounded duration, each in range', P3),
+  P('S8.P3P9', 'Credited links sum to the rounded duration, each in range',
+    P3),
   P('S8.P4', 'L is at least every applied sample', P4),
   P('S8.P5', 'L <= true time + E + lead per credited link', P5),
   P('S8.P6', 'L integer, >= first sample, <= max(samples, a + d)', P6),
   P('S8.P7', 'Every delivery follows its own turn\'s sample', P7),
   P('S8.P8', 'One sample per journal turn; released sleeps add nothing', P8),
+];
+
+// Draws, awaiting, journal order, cancellation and the runs' records.
+const CANCEL_AND_RUNS = [
   P('S10', 'Each fiber gets the same draws under the same inputs', S10),
   P('S11', 'Only race members awaited; closing issues only cancels', S11),
   P('S12', 'Journal order for consumption, delivery and interruption', S12),
   P('S13', 'One cancellation, as one interruption of the root', S13),
-  P('S14a', 'Finalizers can issue durable operations after cancellation', S14a),
+  P('S14a', 'Finalizers can issue durable operations after cancellation',
+    S14a),
   P('S14b', 'Calls after a cancel are sends keyed <invocation id>:<n>', S14b),
-  P('S14d', 'Compensation outcome reaches its finalizer; child never cancelled', S14d),
+  P('S14d', 'Compensation outcome reaches its finalizer; child never'
+    + ' cancelled', S14d),
   P('S15', 'Interrupted fiber\'s calls cancelled, and no others', S15),
   P('S16a', 'Settled runs journaled before output', S16a),
   P('S16b', 'Freeze: quiet, then retried; failed runs execute again', S16b),
@@ -2128,28 +2178,39 @@ export const predicates = [
   P('S16d', 'Ended cut: unjournaled runs execute again', S16d),
   P('S16e', 'Crash: unjournaled runs execute again', S16e),
   P('S16f', 'Kill: the run never executes again', S16f),
+];
+
+// Retained runs, aborts, the gate, outcomes, warnings, and H.
+const ENDS_AND_H = [
   P('S17', 'Retained runs stay in the race and reach no fiber', S17),
-  P('S18', 'Aborts only for their three causes; classification by record', S18),
-  P('S19', 'Deadline aborts only after the completion is consumed first', S19),
+  P('S18', 'Aborts only for their three causes; classification by record',
+    S18),
+  P('S19', 'Deadline aborts only after the completion is consumed first',
+    S19),
   P('S20', 'Entry gate and re-abort on replay', S20),
   P('S21', 'Final outcome by precedence', S21),
   P('S22', 'What each cut does', S22),
   P('S23', 'Exit, closing and finalizers', S23),
   P('S25', 'First warning', S25),
   P('S26', 'Second warning', S26),
-  P('H', 'Recorded causes agree with the journal, program and trace (H1-H7)',
-    Hof(new Set())),
+  Pair('H', 'Recorded causes agree with the journal, program and trace'
+    + ' (H0-H7)', hCheck()),
 ];
 
+/** One predicate per checked statement of #48 part 2. */
+export const predicates = [...REPLAY_AND_CLOCK, ...CANCEL_AND_RUNS,
+  ...ENDS_AND_H];
+
 // Each predicate with its parts removed, for the gate-integrity tests.
-const PARTED = { H: Hof, S13: S13of, S14d: S14dOf, S15: S15of };
+const PARTED = { S13: S13of, S14d: S14dOf, S15: S15of };
 
 /**
  * The check of predicate `id` with the rules or parts named in `off`
  * removed (H's rule ids, or a statement's part ids), so that a test can
  * show a must-fail history is rejected by the rule it relies on.
  */
-export const withoutRules = (id, off) => runSpec(PARTED[id](new Set(off)));
+export const withoutRules = (id, off) => (id === 'H'
+  ? hCheck(new Set(off)) : runSpec(PARTED[id](new Set(off))));
 
 const samePrograms = (pred) => (a, b) =>
   (same(a.program, b.program) ? pred(a, b) : null);
@@ -2206,10 +2267,11 @@ const sleepTags = (I) => {
 };
 
 const runTags = (I) => {
-  const retained = [...I.releases].filter(([op, r]) => I.prog.ops.get(op).stmt.s === 'run'
-    && !(resultConsumePos(I, op) < r)).map(([op]) => op);
+  const retained = releasedOfKind(I, 'run').filter(unconsumedAt(I))
+    .map(([op]) => op);
+  const unstarted = (e) => e.entered === false && retained.includes(e.op);
   const tags = retained.length ? ['run:retained'] : [];
-  if (effectsOf(I.att).some((e) => e.entered === false && retained.includes(e.op))) tags.push('run:unstartedRetained');
+  if (effectsOf(I.att).some(unstarted)) tags.push('run:unstartedRetained');
   return tags;
 };
 

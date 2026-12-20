@@ -60,9 +60,13 @@ export const exit = (I) => earliest(of(I, 'release')
       ? fail('H4: event of a fiber after its exit release', later.pos) : null;
   }));
 
+// What an interruption owes is a release with cause interrupt or exit (F2
+// of gate review mxmez3pn-u0kuph): a race release does not answer it.
+const ANSWERS = new Set(['interrupt', 'exit']);
+
 const releasedIn = (I, fiber, op, from, until) => of(I, 'release')
-  .some((e) => e.fiber === fiber && e.op === op && e.pos > from
-    && e.pos < until);
+  .some((e) => e.fiber === fiber && e.op === op && ANSWERS.has(e.cause)
+    && e.pos > from && e.pos < until);
 
 // An interrupted fiber with no region releases all it holds in that work.
 const keptPast = (I, x) => {
@@ -181,16 +185,29 @@ export const closing = (I) => {
 const wonRace = (I, x) => (fiberOf(I, x.fiber)?.races ?? []).some((ops) =>
   ops.some((op) => delivered(I, x.fiber, op, x.pos)));
 
+// A release paired with interrupt `x` names the loser of one of the
+// fiber's races whose other operation was delivered before `x` (F3 of
+// gate review mxmez3pn-u0kuph).
+const loserAt = (I, x, r) => partners(I, r.fiber, r.op)
+  .some((o) => delivered(I, r.fiber, o, x.pos));
+
+const PAIR_MSG = 'H5: race interrupts and releases do not pair';
+const LOSER_MSG =
+  'H5: race release names no loser of a race won before its interrupt';
+
 // Within one turn's work, a fiber's race interrupts and race releases
-// alternate, starting with an interrupt, each followed by one release.
+// alternate, starting with an interrupt, each followed by one release of
+// a race that interrupt settles.
 const pairing = (I, w, fiber) => {
   const seq = I.ev.filter((e) => e.pos >= w.start && e.pos < w.end
     && e.fiber === fiber && e.cause === 'race'
     && (e.t === 'interrupt' || e.t === 'release'));
   const bad = seq.find((e, k) => e.t !== (k % 2 ? 'release' : 'interrupt'));
-  if (bad) return fail('H5: race interrupts and releases do not pair', bad.pos);
+  if (bad) return fail(PAIR_MSG, bad.pos);
+  const stray = seq.find((e, k) => k % 2 && !loserAt(I, seq[k - 1], e));
+  if (stray) return fail(LOSER_MSG, stray.pos);
   return seq.length % 2 && !stopsIn(I, seq.at(-1).pos, w.end)
-    ? fail('H5: race interrupts and releases do not pair', w.end) : null;
+    ? fail(PAIR_MSG, w.end) : null;
 };
 
 /** `race`. */

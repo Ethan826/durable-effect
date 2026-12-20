@@ -15,9 +15,7 @@ const owedInWork = (h, t) => [
   ['H5.closing', M.closingMissing,
     t.cause === 'local' && h.closingOwed.length > 0],
   ['H6.owed', M.deliverMissing,
-    t.owesDeliver && !t.delivered && !t.latchIn],
-  ['H2.link', M.linkMissing, t.linkPrev !== null],
-  ['H2.deadline', M.deadlineMissing, h.dlOwed.length > 0]];
+    t.owesDeliver && !t.delivered && !t.latchIn]];
 
 // A release's cancel still owed when its work closes is missed; where its
 // id is not yet settled as the journal's first, only if it proves so.
@@ -39,9 +37,13 @@ export const closeWork = (C, at, stops = false) => {
     relMissed(C, at);
     owedInWork(h, t).filter(([, , owed]) => owed)
       .forEach(([rule, msg]) => bad(rule, msg, at));
+    // A deadline sleep or next link issued later is H1's misplacement,
+    // not a missing command (H2), so the miss is held until it comes.
+    h.dlOwed.forEach((run) => C.missed(`dl:${run}`, at));
+    if (t.linkPrev !== null) C.missed(`ln:${t.linkPrev}`, at);
   }
-  Object.assign(h, { relOwed: [], keep: [], raceOpen: [], closingOwed: [],
-    dlOwed: [] });
+  Object.assign(h, { relOwed: [], keep: [], raceOpen: [], raceLosers: {},
+    closingOwed: [], dlOwed: [] });
   h.t = { ...t, work: false };
   if (h.prevIssue) h.prevIssue = { ...h.prevIssue, inWork: false };
 };
@@ -50,7 +52,7 @@ export const closeWork = (C, at, stops = false) => {
 const isCause = (C, entry) => {
   if (entry?.e === 'cancel') return true;
   if (entry?.e !== 'notif' || entry.id || entry.retained) return false;
-  const cmd = cmdAt(C, entry.of);
+  const cmd = own(C.jin, entry.of) ?? null;
   return !!cmd && OP_CMDS.has(cmd.c) && has(C.P.ops, cmd.op);
 };
 
@@ -70,10 +72,23 @@ const latchChecks = (C, e) => {
   if (local && (h.localSeen || !h.latched)) bad('H1.local', M.local, e.pos);
 };
 
-// H1's cause rule and H6's dropped rule for a journal turn's entry.
+// Whether a journal turn's entry answers a command journalIn does not
+// hold: only journalOut, at the attempt's end, says what that command is
+// (de-21), and H's other half reads it there even where this attempt
+// issued something else at that index (review mxv0g2vn-axsiar, R17).
+const unseenCmd = (C, entry) => entry?.e === 'notif' && !entry.id
+  && !has(C.jin, entry.of);
+
+// H1's cause rule and H6's dropped rule for a journal turn's entry. For a
+// command not seen yet, H1's rule is held as a condition on journalOut,
+// with the operations released when the entry was consumed (a retained
+// run's result is no cause).
 const entryChecks = (C, e, entry) => {
   if (e.cause !== 'journal') return;
-  if (!isCause(C, entry)) C.bad('H1.cause', M.cause, e.pos);
+  if (unseenCmd(C, entry)) {
+    C.cond('H1.cause', M.cause, e.pos, { kind: 'cause', of: entry.of,
+      rel: entry.rel });
+  } else if (!isCause(C, entry)) C.bad('H1.cause', M.cause, e.pos);
   if (droppedResult(C, entry)) C.bad('H6.dropped', M.dropped, e.pos);
 };
 
@@ -113,13 +128,21 @@ export const onTurn = (C, e) => {
 
 // What the state keeps of a consumed entry; the end compares its kind,
 // command and value with journalOut's entry (F1).
+// The operations released so far, sorted.
+const releasedNow = (h) => Object.keys(h.ops)
+  .filter((op) => own(h.ops, op) === 'r').sort();
+
+// A result's command as journalIn holds it; one journalIn does not hold is
+// judged at the end, with the operations released by now (`rel`).
 const summary = (C, entry) => {
   const id = isId(entry.value);
-  const run = cmdAt(C, entry.of);
-  const retained = entry.e === 'notif' && !id && run?.c === 'run'
+  const result = entry.e === 'notif' && !id;
+  const run = own(C.jin, entry.of);
+  const retained = result && run?.c === 'run'
     && own(C.h.ops, run.op) === 'r';
-  return { e: entry.e ?? null, of: entry.of ?? null, id, retained,
-    v: entry.value ?? null };
+  const unseen = result && !run;
+  return { e: entry.e, of: entry.of ?? null, id, retained,
+    v: entry.value ?? null, ...(unseen ? { rel: releasedNow(C.h) } : {}) };
 };
 
 const sameEntry = (x, y) => x.e === y.e && x.of === y.of && same(x.v, y.v);
@@ -135,23 +158,31 @@ const keep = (C, e, s) => {
     return;
   }
   h.consumed = put(h.consumed, e.entryIdx, s);
-  if (e.entry !== undefined) C.consumed(e.entryIdx, e.pos);
+  C.consumed(e.entryIdx, e.pos);
 };
 
-// A call's result, or an attach's (its send's), completes it.
+// A call's result, or an attach's (its send's), completes it. The command
+// a result answers is kept too, since the call or attach may be issued
+// only after its result was consumed (hmon.issue.mjs completes it then).
 const completes = (C, of) => {
   const { h } = C;
+  h.resultsOf = add(h.resultsOf, of);
   const done = own(h.calls, of)?.c === 'call' ? of : own(h.attachOf, of);
   if (done !== undefined) h.completed = add(h.completed, done);
 };
 
-/** A consume event: the open work closes; the entry is recorded. */
+/**
+ * A consume event: the open work closes; the entry is recorded. Only the
+ * first consume of an index records an id or a completion: a later one of
+ * the same entry owes nothing again (F4 of gate review mxmez3pn-u0kuph).
+ */
 export const onConsume = (C, e) => {
   closeWork(C, e.pos);
-  const entry = e.entry ?? {};
+  const entry = e.entry;
   const s = summary(C, entry);
+  const again = has(C.h.consumed, e.entryIdx);
   keep(C, e, s);
-  if (entry.e !== 'notif') return;
+  if (again || entry.e !== 'notif') return;
   if (s.id) consumeId(C, entry.of, e.entryIdx);
   else completes(C, entry.of);
 };
@@ -173,8 +204,10 @@ export const onSample = (C, e) => {
 };
 
 // A delivery carries its turn's entry: a result, its value and its op.
+// The op of a command not seen online is compared at the end (de-21).
 const matchesEntry = (C, e, entry) => entry?.e === 'notif' && !entry.id
-  && same(entry.v, e.value) && cmdAt(C, entry.of)?.op === e.op;
+  && same(entry.v, e.value)
+  && (cmdAt(C, entry.of) ?? { op: e.op }).op === e.op;
 
 const deliveryMsg = (C, e, t, match) => {
   const { h } = C;
@@ -196,7 +229,9 @@ const deliverEntry = (C, e, t) => {
   if (C.h.linkEarly.includes(entry?.of)) {
     C.bad('H6.link', M.deliverLink, e.pos);
   }
-  if (match) C.delivered(t.entry, e.pos);
+  if (match) {
+    C.delivered(t.entry, e.pos, unseenCmd(C, entry) ? e.op : undefined);
+  }
 };
 
 /** A deliver event (H6). */
