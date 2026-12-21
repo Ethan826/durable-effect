@@ -12,11 +12,11 @@
 import { monitors } from './monitors.mjs';
 import * as monitorsModule from './monitors.mjs';
 import { predicates } from './predicates.mjs';
-import { HISTORIES, MESSAGE_CASES, LOOKUP_CASES }
+import { HISTORIES, MESSAGE_CASES, LOOKUP_CASES, REJECTED_HISTORIES }
   from './predicates.test.mjs';
 import { historyFailure } from './hschema.mjs';
 import { checkSource } from '../../scripts/style-gate.ts';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const streamOf = (history) => [
   { s: 'program', program: history.program },
@@ -117,6 +117,22 @@ const agreement = (name, h, stream) => (m) => {
 HISTORIES.forEach(([name, h]) =>
   monitors.forEach(agreement(name, h, streamOf(h))));
 
+const rejectedVerdicts = (name, h, stream) => (m) => {
+  const want = byId.get(m.id).check(h);
+  const { got, threw } = verdictOf(m, stream, name);
+  report(!threw, `${m.id} judges ${name}`, threw?.stack ?? '');
+  if (m.id === 'H') {
+    report(want !== null && want?.msg === got?.msg,
+      `H rejects ${name} with the same message`);
+  }
+};
+const checkRejected = ([name, h]) => {
+  const onlyH = (m) => m.id === 'H';
+  const checks = undecoded(h) ? monitors.filter(onlyH) : monitors;
+  checks.forEach(rejectedVerdicts(name, h, streamOf(h)));
+};
+REJECTED_HISTORIES.forEach(checkRejected);
+
 // S4's two non-member messages (#59): where the predicate gives one, the
 // monitor gives the same, so the two name the same failure.
 const NON_MEMBER_MSGS = [
@@ -137,7 +153,7 @@ report(NON_MEMBER_MSGS.every((msg) => nonMemberCases.some(([, h]) =>
   byId.get('S4').check(h).msg === msg)), 'both S4 non-member messages seen');
 
 // Every rejection predicates.test.mjs names a message for gets the same
-// message from the monitor alone (ruling 13), so the two reject for the
+// message from the monitor alone, so the two reject for the
 // same reason. Removing the rules or parts the case relies on makes the
 // monitor accept it, as it makes the predicate (gate integrity), for H,
 // S13, S14(d) and S15 alike.
@@ -216,6 +232,10 @@ const H0_STREAMS = [
   ['an attempt after invocationEnd', [...exitStream, exitStream[1]], 's'],
   ['an event after invocationEnd', [...exitStream, exitStream[2]], 's'],
 ];
+const doneSameTurn = ([name]) => name === 'DONE_SAME_TURN';
+const doneStream = streamOf(HISTORIES.find(doneSameTurn)[1]);
+const prematureEnd = [...doneStream.slice(0, 2), doneStream.at(-2),
+  ...doneStream.slice(2)];
 const hMonitor = monitors.find((m) => m.id === 'H');
 H0_STREAMS.forEach(([what, stream, path]) => {
   const want = `H0: history does not decode at ${path}`;
@@ -223,6 +243,10 @@ H0_STREAMS.forEach(([what, stream, path]) => {
   report(!threw && got?.msg === want, `H monitor rejects ${what} with`
     + ` "${want}"`, `: ${threw ? threw.stack : `got ${got?.msg}`}`);
 });
+const prematureVerdict = verdictOf(hMonitor, prematureEnd, 'premature end');
+report(prematureVerdict.got?.msg === 'H0: history does not decode at s',
+  'H0 rejects trace events after a premature attemptEnd',
+  `: got ${prematureVerdict.got?.msg}`);
 
 // The house limits (AGENTS.md), as the repository's style gate counts
 // them. Every module de-21 created meets the gate in full. The four large
@@ -234,12 +258,10 @@ H0_STREAMS.forEach(([what, stream, path]) => {
 // declaration is held without being listed). An older entry that meets
 // the gate fails too, so the list only shrinks. A declaration's lines run
 // from its `const` to the line before the next top-level declaration.
-const DE21_MODULES = ['hschema.mjs', 'hschema.base.mjs',
-  'hschema.events.mjs', 'hmon.mjs', 'hmon.base.mjs', 'hmon.end.mjs',
-  'hmon.events.mjs', 'hmon.ids.mjs', 'hmon.issue.mjs', 'hmon.msg.mjs',
-  'hmon.release.mjs', 'hmon.shape.mjs', 'hrule.mjs', 'hrule.h0.mjs',
-  'hrule.h1.mjs', 'hrule.h45.mjs', 'hrule.index.mjs', 'agreement.test.mjs',
-  'hschema.values.mjs', 'hschema.swaps.mjs'];
+const checkedModule = (f) => /^(?:hschema|hmon|hrule)(?:\..+)?\.mjs$/
+  .test(f) || f === 'agreement.test.mjs';
+const CHECKER_MODULES = readdirSync(new URL('.', import.meta.url))
+  .filter(checkedModule).sort();
 // The older declarations over the limits, by module: each was over them
 // at 634d8c0 and de-21 left it unchanged (read from `git diff 634d8c0`).
 const OLDER_MONITORS = `same sortKeys fail def pend classify trackBase
@@ -281,11 +303,12 @@ const OLDER = { 'monitors.mjs': OLDER_MONITORS,
 const textOf = (f) => readFileSync(new URL(`./${f}`, import.meta.url),
   'utf8');
 const shownBreach = (b) => `${b.file}:${b.line} ${b.rule} ${b.detail}`;
-DE21_MODULES.forEach((f) => {
+const checkModule = (f) => {
   const breaches = checkSource(f, textOf(f));
   report(breaches.length === 0, `${f} meets the style gate`,
     `: ${breaches.map(shownBreach).join('; ')}`);
-});
+};
+CHECKER_MODULES.forEach(checkModule);
 
 const TOP = /^(?:export )?const (\w+)/;
 // Each top-level declaration as [name, first line, last line].

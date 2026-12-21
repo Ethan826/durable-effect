@@ -61,6 +61,8 @@ const FROM_HISTORY = {
 };
 const valuesFor = (ctx, where, k) => {
   const key = `${where}:${k}`;
+  // Entry kinds require different fields; the entry mutation rebuilds them.
+  if (key === 'entry:e') return null;
   if (INDEX_FIELDS.includes(k)) return ctx.idxs;
   if (BOOLEAN_FIELDS.includes(k)) return [true, false, ...ALSO[key] ?? []];
   if (LISTED[key]) return [...LISTED[key], ...ALSO[key] ?? []];

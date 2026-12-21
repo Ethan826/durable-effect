@@ -8,11 +8,8 @@
 // so rejected, before the frame adds its position). H's other rules take
 // only decoded input.
 //
-// Which failure H reports follows the owner's ruling R13: H1 to H7 settle
-// only at their attempt's end, so a decode failure in an attempt is
-// reported at once, ahead of that attempt's other failures; an earlier
-// attempt's failure has already ended the stream (the frame stops at the
-// first verdict).
+// H0 judges the entire stream. After a semantic failure the frame only
+// needs the shape of the remaining items to find a later decode failure.
 
 import { isOff } from './hmon.base.mjs';
 import { programItemFailure, startFailure, eventFailure, endFailure,
@@ -75,11 +72,26 @@ const counted = (claim) => (a, item, P, x) => {
   return claim.end(a, item, P, x);
 };
 
+const SHAPE_STEPS = {
+  attemptStart: (M, item) => ({ ...M,
+    a: { pos: 0, hjinList: item.journalIn } }),
+  event: (M) => ({ ...M, a: { ...M.a, pos: M.a.pos + 1 } }),
+  attemptEnd: (M) => ({ ...M, a: null,
+    x: { ...M.x, h0Attempts: attemptNo(M.x) + 1 } }),
+  invocationEnd: (M) => ({ ...M, ended: true }),
+};
+
+const afterVerdict = (M, item) => {
+  if (M.verdict.msg.startsWith('H0:')) return M;
+  const bad = decodeItem(M, item);
+  return bad ? { ...M, verdict: bad } : SHAPE_STEPS[item.s](M, item);
+};
+
 /**
  * The H monitor's claim `claim` with H0's decode around it, unless `off`
  * removes H0 (gate integrity).
  */
 export const withShape = (off, claim) => {
   if (isOff(off, 'H0')) return claim;
-  return { ...claim, decode: decodeItem, end: counted(claim) };
+  return { ...claim, decode: decodeItem, end: counted(claim), afterVerdict };
 };

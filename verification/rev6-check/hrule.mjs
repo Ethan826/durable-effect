@@ -104,8 +104,9 @@ export const hAttempt = (off = new Set()) => (program, att) => {
 };
 
 /**
- * H on a whole history, with the rules named in `off` removed: H0's
- * decode, then each attempt that decoded (owner ruling R13).
+ * H on a whole history, with the rules named in `off` removed. H0
+ * checks the whole history first. If decoding succeeds, H checks the
+ * attempts in order. Otherwise H reports H0 (owner ruling R9).
  */
 export const hCheck = (off = new Set()) =>
   decodedThen(hAttempt(off), !off.has('H0'));

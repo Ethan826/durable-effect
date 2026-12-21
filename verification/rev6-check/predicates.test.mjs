@@ -2298,7 +2298,7 @@ const LINK_MISSING = linkHist([], []);
 const LINK_TWICE = linkHist([sleepOf('s1', 1), sleepOf('s1', 1)],
   [T.li(6, 2), T.li(7, 2)]);
 
-// ------------------------------------------------ ruling 13's controls
+// ------------------------------------------ field and placement controls
 
 // A required field left out, on each event type that carries one.
 const withoutField = (pick, key) => edit(K4_TIMEOUT_FIRST, (h) => {
@@ -3225,8 +3225,8 @@ const FAIL_REVIEW_4 = [
 // take only decoded input, so removing the decoder is no control here
 // (ruling 2): each case's control restores the faulty code in a scratch
 // copy instead, and has no rules to remove (null). The missing-field
-// controls of ruling 13 and review mxmdzhik-nccv3m's F2 to F4 now expect
-// H0's message, with the path that failed.
+// controls and review mxmdzhik-nccv3m's F2 to F4 expect H0's message,
+// with the path that failed.
 // Review mxw08leq-tyoks6 F1: ISSUE55_A-S13 with attempt 1's journalIn
 // entry 2 (the run r1) renamed "sample", so journalIn is no prefix of
 // journalOut (HISTORY.md, "Attempt"). The journals of a fixture may share
@@ -3442,6 +3442,33 @@ const REVIEW_7 = {
   S17_CONSUME_FIRST: movedSeed(CASES.S17[1], 18, 0),
 };
 const R6 = { ...REVIEW_6_HISTORIES, ...R17_FOUND, ...REVIEW_7 };
+const replaceOutputZero = (h) => {
+  const replacement = { e: 'output', idx: 0, outcome: { kind: 'success' } };
+  const replace = (j) => { if (j.length) j[0] = replacement; };
+  const replaceConsume = (e) => {
+    if (e.t === 'consume' && e.entryIdx === 0) e.entry = replacement;
+  };
+  const replaceAttempt = (a) => {
+    replace(a.journalIn);
+    replace(a.journalOut);
+    a.trace.forEach(replaceConsume);
+  };
+  h.attempts.forEach(replaceAttempt);
+};
+const S13_OUTPUT_0 = edit(seedOf(S13_30363), replaceOutputZero);
+const replaceRunConsume = (h) => {
+  const isResult = (e) => e.t === 'consume' && e.entryIdx === 3;
+  const consume = h.attempts[0].trace.find(isResult);
+  consume.entry = { e: 'output', idx: 3, outcome: { kind: 'success' } };
+};
+const RUN_CONSUME_OUTPUT = edit(seedOf(RUN), replaceRunConsume);
+// The rename mutant changes the first sample's shared command. The later
+// attempt's journalIn still carries the original sample.
+const renameFirstSample = (h) => {
+  const firstIssue = (e) => e.t === 'issue';
+  h.attempts[0].trace.find(firstIssue).cmd.op = 'undeclared';
+};
+const CRASH_RENAMED_SAMPLE = edit(seedOf(CRASH), renameFirstSample);
 // [name, history, check, the predicate's message or null for accept]
 const REVIEW_6 = [
   ['RETAINED_CONSUME_FIRST', R6.RETAINED_CONSUME_FIRST, 'S25',
@@ -3479,22 +3506,34 @@ const extraName = ([id, bad], k) => {
   return [`extra${k}:${id}${row ? `:${row[0]}` : ''}`, bad];
 };
 
+const caseHistories = ([id, [good, bad]]) =>
+  [[`${id}:good`, good], [`${id}:bad`, bad]];
+const acceptName = ([id, good], k) => [`accept${k}:${id}`, good];
+const pairHistories = ([id, pairs]) => {
+  const pairName = (h, k) => [`pair:${id}:${k}`, h];
+  return pairs.flat().map(pairName);
+};
+const prefixName = (prefix) => ([name, h]) => [`${prefix}:${name}`, h];
 /** Every hand-built history in this file, by name, for monitors.test.mjs. */
 export const HISTORIES_RAW = [
   ...Object.entries(VALID),
-  ...Object.entries(CASES).flatMap(([id, [good, bad]]) =>
-    [[`${id}:good`, good], [`${id}:bad`, bad]]),
+  ...Object.entries(CASES).flatMap(caseHistories),
   ...EXTRA.map(extraName),
-  ...ACCEPT_ONLY.map(([id, good], k) => [`accept${k}:${id}`, good]),
-  ...Object.entries(PAIR_CASES).flatMap(([id, pairs]) =>
-    pairs.flat().map((h, k) => [`pair:${id}:${k}`, h])),
+  ...ACCEPT_ONLY.map(acceptName),
+  ...Object.entries(PAIR_CASES).flatMap(pairHistories),
   ['LATE_CANCEL', LATE_CANCEL],
-  ...NAMED_PASS.map(([name, h]) => [`named:${name}`, h]),
-  ...REVIEW_5.map(([name, h]) => [`review5:${name}`, h]),
-  ...Object.entries(R6).map(([name, h]) => [`review6:${name}`, h]),
+  ...NAMED_PASS.map(prefixName('named')),
+  ...REVIEW_5.map(prefixName('review5')),
+  ...Object.entries(R6).map(prefixName('review6')),
+  ['S13_OUTPUT_0', S13_OUTPUT_0],
 ];
 export const HISTORIES = HISTORIES_RAW.map(([name, h]) =>
   [name, withContents(h)]);
+/** New histories that H rejects, judged under de-21 R19. */
+export const REJECTED_HISTORIES = [
+  ['RUN_CONSUME_OUTPUT', RUN_CONSUME_OUTPUT],
+  ['CRASH_RENAMED_SAMPLE', CRASH_RENAMED_SAMPLE],
+];
 /**
  * The valid seed corpus for agreement.test.mjs (ruling 4): every history
  * that all predicates must accept, with its contents, apart from
@@ -3717,11 +3756,22 @@ const review5Step = (R) => REVIEW_5.forEach(([name, h, id, msg]) => {
 const review6Step = (R) => REVIEW_6.forEach(([name, h, id, msg]) =>
   pinnedVerdict(R, name, h, id, msg));
 
+const entryStep = (R) => {
+  pinnedVerdict(R, 'S13_OUTPUT_0', S13_OUTPUT_0, 'H', null);
+  pinnedVerdict(R, 'S13_OUTPUT_0', S13_OUTPUT_0, 'S23',
+    'exit after a cancellation reported the wrong outcome');
+  pinnedVerdict(R, 'RUN_CONSUME_OUTPUT', RUN_CONSUME_OUTPUT, 'H',
+    'H1: consumed entry differs from the journal');
+  pinnedVerdict(R, 'CRASH_RENAMED_SAMPLE', CRASH_RENAMED_SAMPLE, 'H',
+    'H0: history does not decode at attempts.1.journalIn.0');
+};
+
 const main = () => {
   const R = reporter();
+  const runStep = (step) => step(R);
   [validStep, caseStep, removalStep, singleRuleStep, namedStep, draftStep,
     pairStep, boundaryStep, noAttemptsStep, manyFaultsStep, review5Step,
-    review6Step].forEach((step) => step(R));
+    review6Step, entryStep].forEach(runStep);
   R.print();
 };
 

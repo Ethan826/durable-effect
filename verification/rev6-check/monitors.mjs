@@ -296,13 +296,24 @@ const stepBoundary = (claim, M0, item) => {
 
 // Wraps a claim into a monitor. A claim is { x0(), fresh(item),
 // start(a, item, P, x), event(a, e, P, x), turnEnd(a, seg, P, x, nextPos),
-// end(a, item, P, x), final(x, item, P), decode(M, item) }; every part is
-// optional and may write only the copies it is given: a, and x in end
-// hooks only, at most two levels deep. `end` sees a.cut. `decode` (H0)
-// judges each stream item as it was given, before the frame reads any of
-// it, and only reads M; a failure there is the verdict (review
-// mxuuxod1-uk8nkt F4, F5).
+// end(a, item, P, x), final(x, item, P), decode(M, item),
+// afterVerdict(M, item) }. Every hook is optional and may write only to
+// the copies of a it is given, and to copies of x in end hooks only, at
+// most two levels deep. `end` sees a.cut. `decode` (H0) judges each
+// stream item as it was given, before the frame reads any of it, and
+// only reads M. A decode failure sets the verdict (review
+// mxuuxod1-uk8nkt F4, F5). Once a verdict exists, `afterVerdict` alone
+// handles further items and returns the next state. H uses it to keep
+// checking shape after a semantic failure, replacing that verdict if
+// a later item fails H0. An H0 verdict is final (owner ruling R9).
 const parsedMut = ([t, f]) => [t, parseFields(f)];
+const monitorStep = (claim) => (M, item) => {
+  if (M.verdict) return claim.afterVerdict?.(M, item) ?? M;
+  const bad = claim.decode ? claim.decode(M, item) : null;
+  if (bad) return { ...M, verdict: bad };
+  return item.s === 'event' ? stepEvent(claim, M, item)
+    : stepBoundary(claim, M, item);
+};
 const monitor = (id, claim0) => {
   const mut0 = Object.fromEntries(Object.entries(claim0.mut ?? {})
     .map(parsedMut));
@@ -311,13 +322,7 @@ const monitor = (id, claim0) => {
   id,
   init: () => ({ P: null, a: null, x: claim.x0 ? claim.x0() : {},
     verdict: null, ended: false }),
-  step: (M0, item) => {
-    if (M0.verdict) return M0;
-    const bad = claim.decode ? claim.decode(M0, item) : null;
-    if (bad) return { ...M0, verdict: bad };
-    return item.s === 'event' ? stepEvent(claim, M0, item)
-      : stepBoundary(claim, M0, item);
-  },
+  step: monitorStep(claim),
   verdict: (M) => M.verdict,
   };
 };
@@ -3034,8 +3039,8 @@ const outcomeS23 = (a, out) => {
   if (a.refusedAt !== null && out.outcome.kind !== 'defect') {
     return fail('refused start did not make the outcome a defect');
   }
-  return a.rootCancelled && a.rootExit !== null
-    ? cancelledOutcomeS23(a, out) : null;
+  // Cancellation constrains a persisted output even before rootExit.
+  return a.rootCancelled ? cancelledOutcomeS23(a, out) : null;
 };
 
 const cancelledOutcomeS23 = (a, out) => {

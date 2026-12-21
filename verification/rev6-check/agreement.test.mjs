@@ -1,14 +1,13 @@
-// Agreement test (de-21 ruling 4, widened by R17, narrowed by R19). Run:
-// node agreement.test.mjs. On each hand-built history and each mutant of
-// the valid seeds, H's halves give the same message; where H accepts, each
-// statement's predicate and monitor accept or reject alike; where H
-// rejects, each gives a verdict without throwing. A mutant inserts,
+// Agreement test (de-21 ruling 4, widened by R17, narrowed by R19). On
+// each hand-built history and mutant, H's halves give the same message.
+// Where H accepts, each statement's predicate and monitor accept or
+// reject alike. Where H rejects, neither throws. A mutant inserts,
 // deletes, moves or duplicates a trace event; changes a field to another
 // value the format allows there (hschema.swaps.mjs); renames an op to an
-// undeclared one; or changes the stream (an item copied in, duplicated or
-// moved, one after invocationEnd, or one whose kind is no string). The
-// statements judge every mutant that decodes (H0); H alone judges the
-// rest. Differences that do not fail are listed.
+// undeclared one; replaces an entry's variant in the journals and their
+// consumes, or in a single consume; or changes the stream (one item copied
+// in, duplicated, moved, after invocationEnd, or whose kind is no string).
+// H alone judges a malformed history or an unrepresentable stream (H0).
 //
 // Provenance. Differential testing: two implementations of one
 // specification, written apart, run on the same inputs, and any difference
@@ -25,7 +24,9 @@ import { historyFailure } from './hschema.mjs';
 import { LISTED } from './hschema.values.mjs';
 import { mutableFields, pick, setOther, COVER_LABELS, streamOf, historyOf }
   from './hschema.swaps.mjs';
-import { SEEDS, HISTORIES } from './predicates.test.mjs';
+import { SEEDS, HISTORIES, REJECTED_HISTORIES } from './predicates.test.mjs';
+import { ENTRY_LABELS, entryLabel } from './hschema.entry-coverage.mjs';
+import { changeEntry } from './hschema.entries.mjs';
 
 // The fixed run: fast-check's seed, and the mutants per seed and kind.
 const SEED = 20261219;
@@ -44,6 +45,7 @@ const runStream = (m, s) => () => m.verdict(s.reduce(m.step, m.init()));
 const threw = (m) => `${m}`.startsWith('threw');
 const fails = ([id, p, q, strict]) => threw(p) || threw(q)
   || (id === 'H' ? p !== q : strict && (p === null) !== (q === null));
+const passes = (row) => !fails(row);
 
 // [id, predicate's message, monitor's, strict] for each check whose
 // halves differ; a history that does not decode is judged by H alone.
@@ -51,9 +53,13 @@ const rowOf = (h, strict) => (m) => [m.id,
   msgOf(() => byId.get(m.id).check(h)), msgOf(runStream(m, streamOf(h))),
   strict];
 const verdicts = (h, ms = monitors) => {
-  const strict = msgOf(() => byId.get('H').check(h)) === null;
-  return (historyFailure(h) ? [H] : ms).map(rowOf(h, strict))
-    .filter(([, p, q]) => p !== q || threw(p));
+  const checkH = () => byId.get('H').check(h);
+  const want = msgOf(checkH);
+  const bad = historyFailure(h);
+  const rows = (bad ? [H] : ms).map(rowOf(h, want === null));
+  if (bad && !want?.startsWith('H0:')) rows.push(['H', 'H0: shape', want]);
+  const differs = ([, p, q]) => p !== q || threw(p);
+  return rows.filter(differs);
 };
 
 const wordings = new Map();
@@ -62,12 +68,8 @@ const noteWording = (name) => ([id, p, q]) => {
   if (!wordings.has(key)) wordings.set(key, name);
 };
 
-// ---------------------------------------------- fields and their values
-
-// The persisted journal is one list: each journalIn and journalOut is a
-// prefix of the last journalOut (HISTORY.md, "Attempt"). An entry is
-// changed there (mutableFields) and copied to each journal that held the
-// same entry.
+// Each journalIn and journalOut is a prefix of the last journalOut
+// (HISTORY.md, "Attempt"). Changes there are copied to matching entries.
 const sameEntry = (last) => ([j, i]) =>
   JSON.stringify(j[i]) === JSON.stringify(last[i]);
 const sharedEntries = (h, last) => h.attempts.flatMap((a) =>
@@ -83,6 +85,7 @@ const applied = ([obj, k, values, at, then], n) => {
 };
 // The changes F2 asked for that the run made into a history that decodes.
 const covered = new Set();
+const entryCovered = new Set();
 const changeOne = (h, a, r) => {
   const last = h.attempts.at(-1).journalOut;
   const shared = sharedEntries(h, last);
@@ -116,20 +119,24 @@ const MUTATE = {
     ...a.trace.splice(r.p % a.trace.length, 1)),
   duplicate: (h, a, r) => a.trace.splice(r.p % a.trace.length + 1, 0,
     structuredClone(a.trace[r.p % a.trace.length])),
-  change: changeOne, rename: renameOne,
+  change: changeOne, rename: renameOne, entry: changeEntry,
 };
-// An attempt with no trace gets its end kind changed instead.
+// Trace mutations fall back to the end kind when the trace is empty.
 const mutant = (h, kind, r) => {
   const c = structuredClone(h);
   const a = pick(c.attempts, r.k);
-  if (a.trace.length || kind === 'change') MUTATE[kind](c, a, r);
-  else setOther(a.end, 'kind', LISTED['end:kind'], r.v);
+  if (a.trace.length || ['change', 'entry'].includes(kind)) {
+    MUTATE[kind](c, a, r);
+  } else setOther(a.end, 'kind', LISTED['end:kind'], r.v);
+  if (kind === 'entry') {
+    changed.what = entryLabel(h, c);
+    entryCovered.add(changed.what);
+  }
   return c;
 };
 
-// The stream's mutations, and its judging: a stream in the format's order
-// is a history's stream, judged as any mutant; the H monitor rejects any
-// other without throwing.
+// A stream in the format's order is judged as any history mutant. H's
+// monitor rejects other streams without throwing.
 const BAD_KINDS = [5, null, { toString: null }, ['event'], 'constructor',
   'impossible'];
 const copyOf = (s, n) => structuredClone(pick(s, n));
@@ -158,7 +165,7 @@ const streamVerdicts = (h, r) => {
     return verdicts(historyOf(s));
   }
   const got = msgOf(runStream(H, s));
-  return got === null || threw(got) ? [['H', 'a verdict', got]] : [];
+  return got?.startsWith('H0:') ? [] : [['H', 'H0: shape', got]];
 };
 
 const judge = (h, kind, r) => (kind === 'stream' ? streamVerdicts(h, r)
@@ -166,8 +173,6 @@ const judge = (h, kind, r) => (kind === 'stream' ? streamVerdicts(h, r)
 const KINDS = [...Object.keys(MUTATE), 'stream'];
 const params = fc.record({ k: fc.nat(), p: fc.nat(), q: fc.nat(),
   f: fc.nat(), v: fc.nat() });
-
-// ------------------------------------------------------------- runner
 
 let failures = 0;
 const SHOWN = 20;
@@ -179,18 +184,19 @@ const report = (ok, label) => {
 const shown = (ds) => ds.map(([id, p, q]) =>
   `${id}: predicate "${p}", monitor "${q}"`).join('; ');
 
-const corpusStep = () => HISTORIES.forEach(([name, h]) => {
+const corpusCase = ([name, h]) => {
   const vs = verdicts(h);
   report(!vs.some(fails), `corpus ${name}: ${shown(vs.filter(fails))}`);
-  vs.filter((d) => !fails(d)).forEach(noteWording(`corpus ${name}`));
-});
+  vs.filter(passes).forEach(noteWording(`corpus ${name}`));
+};
+const corpusStep = () => [...HISTORIES, ...REJECTED_HISTORIES]
+  .forEach(corpusCase);
 
-// One seed and kind: fast-check's fixed run of RUNS mutants.
-const mutantStep = (counts) => ([name, h]) => KINDS.forEach((kind) => {
+const checkKind = (counts, name, h) => (kind) => {
   const holds = (r) => {
     counts.n += 1;
     const vs = judge(h, kind, r);
-    vs.filter((d) => !fails(d)).forEach(noteWording(`${kind} of ${name}`));
+    vs.filter(passes).forEach(noteWording(`${kind} of ${name}`));
     return !vs.some(fails);
   };
   const out = fc.check(fc.property(params, holds),
@@ -200,9 +206,10 @@ const mutantStep = (counts) => ([name, h]) => KINDS.forEach((kind) => {
   const found = ce ? judge(h, kind, ce).filter(fails) : [];
   report(!out.failed, `${kind} of ${name}: ${ce ? `${shown(found)}, r ${
     JSON.stringify(ce)} ${changed.what}` : out.errorInstance}`);
-});
+};
+const mutantStep = (counts) => ([name, h]) =>
+  KINDS.forEach(checkKind(counts, name, h));
 
-// Gate integrity: a monitor that never sees trace events is caught.
 const blinded = (m) => ({ ...m, step: (M, item) =>
   (item.s === 'event' ? M : m.step(M, item)) });
 const blindStep = () => ['H', 'S7', 'S12'].forEach((id) => {
@@ -210,8 +217,7 @@ const blindStep = () => ['H', 'S7', 'S12'].forEach((id) => {
   report(HISTORIES.some(([, x]) => verdicts(x, [blind]).some(fails)),
     `a blind ${id} monitor is caught`);
 });
-// R19: where H rejects a history that decodes, a statement monitor that
-// throws is still caught.
+// R19 still catches throws where H rejects a decoded history.
 const throwing = { ...monitors.find((m) => m.id === 'S7'),
   step: () => { throw new Error('control'); } };
 const hRejects = ([, x]) => !historyFailure(x)
@@ -219,7 +225,8 @@ const hRejects = ([, x]) => !historyFailure(x)
 const throwCaught = ([, x]) => verdicts(x, [throwing]).some(fails);
 const throwStep = () => report(HISTORIES.filter(hRejects).some(throwCaught),
   'a throwing S7 monitor is caught where H rejects');
-
+const missing = (seen) => (c) => !seen.has(c);
+const printWording = (name, key) => console.log(`  ${key} (first: ${name})`);
 const main = () => {
   const counts = { n: 0 };
   const started = performance.now();
@@ -227,13 +234,14 @@ const main = () => {
   SEEDS.forEach(mutantStep(counts));
   blindStep();
   throwStep();
-  const missed = COVER_LABELS.filter((c) => !covered.has(c));
+  const missed = [...COVER_LABELS.filter(missing(covered)),
+    ...ENTRY_LABELS.filter(missing(entryCovered))];
   report(!missed.length, `the run decodes after a change of ${missed}`);
   const secs = ((performance.now() - started) / 1000).toFixed(1);
   console.log(`seed ${SEED}, ${RUNS} runs per seed and kind: ${SEEDS.length}`
     + ` seeds x ${KINDS.length} kinds, ${counts.n} mutants, ${secs} s`);
   console.log(`\nDifferences that do not fail (listed; R19):`);
-  wordings.forEach((name, key) => console.log(`  ${key} (first: ${name})`));
+  wordings.forEach(printWording);
   if (failures > SHOWN) console.log(`(${failures - SHOWN} more not shown)`);
   console.log(failures ? `\n${failures} failure(s)` : '\nall passed');
   process.exit(failures ? 1 : 0);
