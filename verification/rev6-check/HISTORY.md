@@ -310,7 +310,14 @@ What each field must agree with. Each rule ends with what `H` compares the field
   the name of a property of `Object.prototype`; `constructor` is the only such property name
   that the pattern allows. `H` rejects a history that breaks H0 with an H0 message, and checks
   the later rules only on histories that pass H0.
-  Compared against: the lists in this file and the program's fibers and operation names.
+  `H`'s monitor reads the history as the stream that "The event stream" describes, and decodes
+  each item as it arrives. It rejects these items with an H0 message: an item that is not an
+  object; an item whose `s` is not a string, or is not one of the stream's five kinds,
+  including a property name of `Object.prototype` such as `constructor`; an item out of the
+  stream's order; any item after `invocationEnd`; and an item with a field that the line for
+  the item's kind in "The event stream" does not show.
+  Compared against: the lists in this file, the program's fibers and operation names, and, for
+  the monitor, the stream's kinds and order.
 - H1, placement. Every `deliver`, `interrupt` and `release`, and every `issue` whose cause is
   `fiber` or `release`, lies within the work of the turn it names. A `{ by: "deadline" }` issue
   is the first `issue` after the issue of its run, in the same turn's work, with the run's
