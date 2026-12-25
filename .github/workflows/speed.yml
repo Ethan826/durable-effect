@@ -1,0 +1,120 @@
+# Compares the speed of the bounded checker (verification/rev6-check) at
+# two commits, on one GitHub-hosted runner. Local timings can't be relied
+# on, because other work on the machine changes them. A manual run ("Run
+# workflow") measures the commits in its inputs; the job summary has the
+# result. scripts/perf-compare.ts says what is measured and how the verdict
+# is reached. A slower head does not fail the job.
+#
+# A pull request that changes the comparison runs it on one commit against
+# itself, and fails unless the two searches are reported as identical.
+#
+# Inputs reach a shell only through env:, never through ${{ }} inside a
+# run: script.
+name: Speed
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/speed.yml"
+      - "scripts/perf-*.ts"
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Commit, branch or tag to compare against"
+        type: string
+        required: true
+      head:
+        description: "Commit, branch or tag to judge"
+        type: string
+        default: dossier-fuel
+      rounds:
+        description: "Rounds, each one run of both commits (6 to 100)"
+        type: string
+        default: "6"
+      search:
+        description: >-
+          Fibers, statements, operations, workers, node cap and tier (main or
+          clock), then optionally --shard k/n
+        type: string
+        default: "2 2 2 4 2000000 main"
+
+concurrency:
+  group: speed-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      ROUNDS: ${{ inputs.rounds || '6' }}
+      SEARCH: ${{ inputs.search || '1 1 1 4 2000000 main' }}
+    steps:
+      - name: Check out the comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tool
+          persist-credentials: false
+      - name: Check out the base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.base || 'dossier-fuel' }}
+          path: base
+          persist-credentials: false
+      - name: Check out the head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head || 'dossier-fuel' }}
+          path: head
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      # The checker imports packages, so each checkout gets the ones its own
+      # lockfile pins.
+      - name: Install the pinned packages
+        run: |
+          npm install --global bun@1.5.0
+          for dir in tool base head; do
+            (cd "$dir" && bun install --frozen-lockfile)
+          done
+      # tier.mjs checks the values. This refuses its other options: with
+      # --out, a second run would reuse the first one's records.
+      - name: Check the search
+        run: |
+          form='^[0-9]+( [0-9]+){4} (main|clock)( --shard [0-9]+/[0-9]+)?$'
+          if ! [[ "$SEARCH" =~ $form ]]; then
+            echo "::error::search must be five numbers and a tier, then" \
+              "optionally --shard k/n"
+            exit 1
+          fi
+      - name: Compare
+        run: |
+          read -r -a search <<< "$SEARCH"
+          node tool/scripts/perf-compare.ts base head "$ROUNDS" \
+            "${search[@]}" | tee "$RUNNER_TEMP/speed.md"
+      - name: Write the job summary
+        run: |
+          {
+            echo "Base: $(git -C base rev-parse HEAD)"
+            echo
+            echo "Head: $(git -C head rev-parse HEAD)"
+            echo
+            echo "Search: $SEARCH. Runner: $(nproc) processors," \
+              "$(grep -m 1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)."
+            echo
+            cat "$RUNNER_TEMP/speed.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the comparison of one commit with itself
+        if: github.event_name == 'pull_request'
+        run: |
+          grep -q '^Search: identical, [1-9]' "$RUNNER_TEMP/speed.md"
