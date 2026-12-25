@@ -69,6 +69,9 @@ const parseJob = (
 // writes it after everything node wrote. LC_ALL fixes the decimal mark.
 const timed = "TIMEFORMAT='%U %S %R'; time node tier.mjs \"$@\""
 
+// Quoted, so that a stray character shows.
+const tailOf = (stderr: string) => JSON.stringify(stderr.slice(-200))
+
 const runOnce = (job: Job) => (side: Side): Result.Result<Run, Failure> => {
   const done = spawnSync("bash", ["-c", timed, "bash", ...job.tier], {
     cwd: checkerIn(job.dirs[side]),
@@ -81,7 +84,7 @@ const runOnce = (job: Job) => (side: Side): Result.Result<Run, Failure> => {
     return failRun(side, `tier.mjs exited ${done.status ?? done.signal}`)
   }
   return Option.match(parseTimes(done.stderr), {
-    onNone: () => failRun(side, "no CPU time to read"),
+    onNone: () => failRun(side, `no CPU time in ${tailOf(done.stderr)}`),
     onSome: (times) => Result.succeed({ side, times, report: done.stdout }),
   })
 }
