@@ -66,8 +66,11 @@ const parseJob = (
 }
 
 // bash's own `time` counts the CPU time of node and its worker threads, and
-// writes it after everything node wrote. LC_ALL fixes the decimal mark.
-const timed = "TIMEFORMAT='%U %S %R'; time node tier.mjs \"$@\""
+// writes it after everything node wrote. LC_ALL fixes the decimal mark. Six
+// decimals, because bash 5.3 misprints a time that rounds up to a whole
+// second (6.9996 as "6.:00" at its default three), and at six it need not
+// round. Older versions print three however many are asked for.
+const timed = "TIMEFORMAT='%6U %6S %6R'; time node tier.mjs \"$@\""
 
 // Quoted, so that a stray character shows.
 const tailOf = (stderr: string) => JSON.stringify(stderr.slice(-200))
