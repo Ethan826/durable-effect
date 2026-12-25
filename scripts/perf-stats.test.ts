@@ -38,6 +38,14 @@ describe("parseTimes reads the last line bash wrote", () => {
   test("refuses a comma as the decimal mark", () => {
     expect(parseTimes("1,250 0,250 0,900\n")).toEqual(Option.none())
   })
+  test("reads six decimals", () => {
+    expect(parseTimes("6.999600 0.372000 3.309125\n")).toEqual(
+      Option.some({ cpu: 6.9996 + 0.372, wall: 3.309125 }),
+    )
+  })
+  test("refuses bash 5.3's misprint of 7.000", () => {
+    expect(parseTimes("6.:00 0.372 3.309\n")).toEqual(Option.none())
+  })
   test("refuses a run that used no CPU", () => {
     expect(parseTimes("0.000 0.000 0.010\n")).toEqual(Option.none())
   })
