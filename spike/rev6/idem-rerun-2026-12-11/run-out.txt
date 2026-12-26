@@ -1,0 +1,297 @@
+== versions: restate-server 1.8.1, restate-sdk 1.18.4, node v26.6.0
+== started 2026-12-12T03:15:36Z
+
+== live fixtures
+deployment: HTTP 201 protocol versions 5..8 services IdParent,IdObject,IdLeaf,IdShort,IdTarget
+service IdTarget: idempotency_retention 1d, journal_retention 1h
+service IdShort: idempotency_retention 4s, journal_retention 4s
+admin /version: {"version":"1.8.1","min_admin_api_version":2,"max_admin_api_version":5,"ingress_endpoint":"http://127.0.0.1:19921/","features":{"invocation_source_ingestion":false,"kafka_scope":false,"preflight_signal_recording":false,"gcp_workload_identity_federation":false,"vqueue_obsolete_cleanup":false,"preflight_invocation_termination_retention":false,"scoped_state_table_migration":false,"scoped_promise_table_migration":false,"inconsistent_state_mutation_cleanup":false,"schema_bilrost_encoding":false,"vqueues_async_refill":false}}
+  hold the object key: inv_1kdsEityuZ1P4VUWj1KPdY7UeM8iWZplSC
+
+-- G1 case a (key g1a-mxjue80z, label g1a-mxjue80z)
+  target invocation inv_1kdsEityuZ1P2HIbaaDrLS3yPSS4351JWF; cancel HTTP 200 
+  reissue at +0 ms: applied {"status":200,"body":"\"applied:g1a-mxjue80z\"","id":"inv_1kdsEityuZ1P2HIbaaDrLS3yPSS4351JWF","ms":4945}
+  reissue at +3000 ms: applied {"status":200,"body":"\"applied:g1a-mxjue80z\"","id":"inv_1kdsEityuZ1P2HIbaaDrLS3yPSS4351JWF","ms":28}
+  reissue at +10000 ms: applied {"status":200,"body":"\"applied:g1a-mxjue80z\"","id":"inv_1kdsEityuZ1P2HIbaaDrLS3yPSS4351JWF","ms":18}
+  first caller: 409
+  row {"id":"inv_1kdsEityuZ1P2HIbaaDrLS3yPSS4351JWF","target":"IdObject/g1obj-mxjue80z/apply","status":"completed","idempotency_key":"g1a-mxjue80z","invoked_by":"ingress","completion_result":"success","created_at":"2026-12-12T03:15:42.741Z","completed_at":"2026-12-12T03:15:47.220Z"}
+  journal G1-a-target (inv_1kdsEityuZ1P2HIbaaDrLS3yPSS4351JWF): 0:Input 1:Run(apply) 2:Run 3:Output
+  counter: bodies 1, apply runs 1, distinct invocation ids 1; pre steps 0
+RESULT A39-G1-ingress-a PASS: first 409 (want 409); cancel HTTP 200; reissues applied,applied,applied (want applied,applied,applied); bodies 1 (want 1); apply runs 1 (want 1); invocation ids 1 (want 1)
+
+-- G1 case b (key g1b-mxjue80z, label g1b-mxjue80z)
+  target invocation inv_1dwXWsHiplVT5zqahL65EPHptWVpdnSKh5; cancel HTTP 202 
+  reissue at +0 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1dwXWsHiplVT5zqahL65EPHptWVpdnSKh5","ms":4544}
+  reissue at +3000 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1dwXWsHiplVT5zqahL65EPHptWVpdnSKh5","ms":12}
+  reissue at +10000 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1dwXWsHiplVT5zqahL65EPHptWVpdnSKh5","ms":8}
+  first caller: 409
+  row {"id":"inv_1dwXWsHiplVT5zqahL65EPHptWVpdnSKh5","target":"IdTarget/apply","status":"completed","idempotency_key":"g1b-mxjue80z","invoked_by":"ingress","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:15:52.314Z","completed_at":"2026-12-12T03:15:58.337Z"}
+  journal G1-b-target (inv_1dwXWsHiplVT5zqahL65EPHptWVpdnSKh5): 0:Input 1:Signal 2:Run(apply) 3:Output
+  counter: bodies 1, apply runs 0, distinct invocation ids 1; pre steps 0
+RESULT A39-G1-ingress-b PASS: first 409 (want 409); cancel HTTP 202; reissues 409,409,409 (want 409,409,409); bodies 1 (want 1); apply runs 0 (want 0); invocation ids 1 (want 1)
+
+-- G1 case c (key g1c-mxjue80z, label g1c-mxjue80z)
+  target invocation inv_1kLT7ZwESPVH6SH02kdWAUkoENBjy38IQG; cancel HTTP 202 
+  reissue at +0 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1kLT7ZwESPVH6SH02kdWAUkoENBjy38IQG","ms":16}
+  reissue at +3000 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1kLT7ZwESPVH6SH02kdWAUkoENBjy38IQG","ms":1031}
+  reissue at +10000 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1kLT7ZwESPVH6SH02kdWAUkoENBjy38IQG","ms":7}
+  first caller: 409
+  row {"id":"inv_1kLT7ZwESPVH6SH02kdWAUkoENBjy38IQG","target":"IdTarget/apply","status":"completed","idempotency_key":"g1c-mxjue80z","invoked_by":"ingress","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:16:03.832Z","completed_at":"2026-12-12T03:16:05.334Z"}
+  journal G1-c-target (inv_1kLT7ZwESPVH6SH02kdWAUkoENBjy38IQG): 0:Input 1:Run(pre0) 2:Run 3:Run(pre1) 4:Run 5:Sleep 6:Signal 7:Output
+  counter: bodies 1, apply runs 0, distinct invocation ids 1; pre steps 2
+RESULT A39-G1-ingress-c PASS: first 409 (want 409); cancel HTTP 202; reissues 409,409,409 (want 409,409,409); bodies 1 (want 1); apply runs 0 (want 0); invocation ids 1 (want 1)
+  different-key reissue: HTTP 200 "applied:g1c-mxjue80z"
+CONTROL A39-G1-differentKey FAILS AS REQUIRED: bodies for g1c-mxjue80z: 1 before, 2 after a reissue with a different key
+
+-- G1 case d (key g1d-mxjue80z, label g1d-mxjue80z)
+  target invocation inv_15LGIFW0oMtS4kdLHGyG8u072nXCahPjBt; cancel HTTP 409 {"message":"The invocation 'inv_15LGIFW0oMtS4kdLHGyG8u072nXCahPjBt' was already completed.","restate_code":null}
+  reissue at +0 ms: applied {"status":200,"body":"\"applied:g1d-mxjue80z\"","id":"inv_15LGIFW0oMtS4kdLHGyG8u072nXCahPjBt","ms":385}
+  reissue at +3000 ms: applied {"status":200,"body":"\"applied:g1d-mxjue80z\"","id":"inv_15LGIFW0oMtS4kdLHGyG8u072nXCahPjBt","ms":904}
+  reissue at +10000 ms: applied {"status":200,"body":"\"applied:g1d-mxjue80z\"","id":"inv_15LGIFW0oMtS4kdLHGyG8u072nXCahPjBt","ms":7}
+  first caller: applied
+  row {"id":"inv_15LGIFW0oMtS4kdLHGyG8u072nXCahPjBt","target":"IdTarget/apply","status":"completed","idempotency_key":"g1d-mxjue80z","invoked_by":"ingress","completion_result":"success","created_at":"2026-12-12T03:16:15.407Z","completed_at":"2026-12-12T03:16:15.437Z"}
+  journal G1-d-target (inv_15LGIFW0oMtS4kdLHGyG8u072nXCahPjBt): 0:Input 1:Run(pre0) 2:Run 3:Run(apply) 4:Run 5:Output
+  counter: bodies 1, apply runs 1, distinct invocation ids 1; pre steps 1
+RESULT A39-G1-ingress-d PASS: first applied (want applied); cancel HTTP 409; reissues applied,applied,applied (want applied,applied,applied); bodies 1 (want 1); apply runs 1 (want 1); invocation ids 1 (want 1)
+
+-- G1 case expired (key g1e-mxjue80z, label g1e-mxjue80z)
+  target invocation inv_1ezXkeYI2P4b4pUvbwy12XCd2QqTL0e3kM; cancel HTTP 202 
+  reissue at +0 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1ezXkeYI2P4b4pUvbwy12XCd2QqTL0e3kM","ms":4}
+  reissue at +1500 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1ezXkeYI2P4b4pUvbwy12XCd2QqTL0e3kM","ms":2472}
+  reissue at +14000 ms: 409 {"status":409,"body":"{\"code\":409,\"message\":\"Cancelled\",\"source\":\"invocation\"}","id":"inv_1ezXkeYI2P4b4pUvbwy12XCd2QqTL0e3kM","ms":8}
+  first caller: 409
+  row {"id":"inv_1ezXkeYI2P4b4pUvbwy12XCd2QqTL0e3kM","target":"IdShort/apply","status":"completed","idempotency_key":"g1e-mxjue80z","invoked_by":"ingress","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:16:25.480Z","completed_at":"2026-12-12T03:16:25.510Z"}
+  journal G1-expired-target (inv_1ezXkeYI2P4b4pUvbwy12XCd2QqTL0e3kM): 0:Input 1:Signal 2:Run(pre0) 3:Run 4:Output
+  counter: bodies 1, apply runs 0, distinct invocation ids 1; pre steps 1
+RESULT A39-G1-ingress-afterRetention FAIL: failed: reissues 409,409,409 (want 409,409,applied); bodies 1 (want 2); apply runs 0 (want 1)
+  hold the object key: inv_1dpziY7a5K3g0Q20xhzCVdCe4Qnpig3KA1
+
+-- G2 case a (key g2a-mxjue80z, label g2a-mxjue80z)
+  target invocation inv_1dpziY7a5K3g0TpQqcPQVCbbqXCfjhdWFa; cancel HTTP 200 
+  reissue at +0 ms: applied {"parent":"inv_1jTwmfFrAMYc46B9GBqcZs6TSjpZq6DNpe","settled":"resolved","value":"applied:g2a-mxjue80z"}
+  reissue at +3000 ms: applied {"parent":"inv_1azcs6zUgBvd1hVdcu0bLlmS1WzoKawO1l","settled":"resolved","value":"applied:g2a-mxjue80z"}
+  reissue at +10000 ms: applied {"parent":"inv_14D27dKh8Qof69Ta9IRvP6WgveAWIngVq2","settled":"resolved","value":"applied:g2a-mxjue80z"}
+  first caller: 409
+  row {"id":"inv_1dpziY7a5K3g0TpQqcPQVCbbqXCfjhdWFa","target":"IdObject/g2obj-mxjue80z/apply","status":"completed","idempotency_key":"g2a-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1jTwmfFrAMYc46B9GBqcZs6TSjpZq6DNpe","completion_result":"success","created_at":"2026-12-12T03:16:44.527Z","completed_at":"2026-12-12T03:16:47.611Z"}
+  journal G2-a-target (inv_1dpziY7a5K3g0TpQqcPQVCbbqXCfjhdWFa): 0:Input 1:Run(apply) 2:Run 3:Output
+  counter: bodies 1, apply runs 1, distinct invocation ids 1; pre steps 0
+RESULT A39-G2-handler-a PASS: first 409 (want 409); cancel HTTP 200; reissues applied,applied,applied (want applied,applied,applied); bodies 1 (want 1); apply runs 1 (want 1); invocation ids 1 (want 1)
+
+-- G2 case b (key g2b-mxjue80z, label g2b-mxjue80z)
+  target invocation inv_18ro91JZ5flO6ShdWsKMEM51uY1i80x6ES; cancel HTTP 202 
+  reissue at +0 ms: 409 {"parent":"inv_1hrKx6neg0cQ5bO5zUAvklNHrm2zFb4WMH","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled"}
+  reissue at +3000 ms: 409 {"parent":"inv_1ankFvW5tLC33M0bKXl0pK47JeRvTMypwI","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled"}
+  reissue at +10000 ms: 409 {"parent":"inv_124vikmg5wo733bHrRbdJKmQjzOeEEtONu","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled"}
+  first caller: 409
+  row {"id":"inv_18ro91JZ5flO6ShdWsKMEM51uY1i80x6ES","target":"IdTarget/apply","status":"completed","idempotency_key":"g2b-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1eb77iJzeNV94ggIpE2h30Q8uVV2Ce8M8v","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:16:54.212Z","completed_at":"2026-12-12T03:17:00.230Z"}
+  journal G2-b-target (inv_18ro91JZ5flO6ShdWsKMEM51uY1i80x6ES): 0:Input 1:Signal 2:Run(apply) 3:Output
+  counter: bodies 1, apply runs 0, distinct invocation ids 1; pre steps 0
+RESULT A39-G2-handler-b PASS: first 409 (want 409); cancel HTTP 202; reissues 409,409,409 (want 409,409,409); bodies 1 (want 1); apply runs 0 (want 0); invocation ids 1 (want 1)
+
+-- G2 case c (key g2c-mxjue80z, label g2c-mxjue80z)
+  target invocation inv_1c1s44StsvWq1ZfLaS4el3oZV7Xup63OBi; cancel HTTP 202 
+  reissue at +0 ms: 409 {"parent":"inv_10j8BzqQ1yGX0AZxfUxyGBmi7OZny8u4Nz","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled"}
+  reissue at +3000 ms: 409 {"parent":"inv_1c48sAlWhspF5J4W8OgJMKDIWldNUTsrC6","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled"}
+  reissue at +10000 ms: 409 {"parent":"inv_19OftqvTYREC4DFzT6WEs3mEX4Cs270awf","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled"}
+  first caller: 409
+  row {"id":"inv_1c1s44StsvWq1ZfLaS4el3oZV7Xup63OBi","target":"IdTarget/apply","status":"completed","idempotency_key":"g2c-mxjue80z","invoked_by":"service","invoked_by_id":"inv_11iLEExeFAk72i4W315gZcG5aNN0PnIS1y","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:17:05.523Z","completed_at":"2026-12-12T03:17:09.406Z"}
+  journal G2-c-target (inv_1c1s44StsvWq1ZfLaS4el3oZV7Xup63OBi): 0:Input 1:Run(pre0) 2:Run 3:Run(pre1) 4:Run 5:Sleep 6:Signal 7:Output
+  counter: bodies 1, apply runs 0, distinct invocation ids 1; pre steps 2
+RESULT A39-G2-handler-c PASS: first 409 (want 409); cancel HTTP 202; reissues 409,409,409 (want 409,409,409); bodies 1 (want 1); apply runs 0 (want 0); invocation ids 1 (want 1)
+  ingress request with the handler's key: HTTP 409 {"code":409,"message":"Cancelled","source":"invocation"} x-restate-id inv_1c1s44StsvWq1ZfLaS4el3oZV7Xup63OBi
+RESULT A39-G2-crossCaller PASS: status 409; x-restate-id inv_1c1s44StsvWq1ZfLaS4el3oZV7Xup63OBi vs the handler's child inv_1c1s44StsvWq1ZfLaS4el3oZV7Xup63OBi; bodies 1
+  different-key reissue from a handler: applied
+CONTROL A39-G2-differentKey FAILS AS REQUIRED: bodies for g2c-mxjue80z: 1 before, 2 after a reissue with a different key
+
+-- G2 case d (key g2d-mxjue80z, label g2d-mxjue80z)
+  target invocation inv_1kV6eZ8x9I7x59OeiGpeVKM9daLj5QUj3A; cancel HTTP 409 {"message":"The invocation 'inv_1kV6eZ8x9I7x59OeiGpeVKM9daLj5QUj3A' was already completed.","restate_code":null}
+  reissue at +0 ms: applied {"parent":"inv_1lIFA8P14QlF4Z7dRWR6ES8efcvQj9W4Qh","settled":"resolved","value":"applied:g2d-mxjue80z"}
+  reissue at +3000 ms: applied {"parent":"inv_1jmr1zHB3kFw37mtD10gXbAa2ksap7yIf7","settled":"resolved","value":"applied:g2d-mxjue80z"}
+  reissue at +10000 ms: applied {"parent":"inv_196VAuED4nCe0U9JCoKgVG0Cv31OoWzFyw","settled":"resolved","value":"applied:g2d-mxjue80z"}
+  first caller: applied
+  row {"id":"inv_1kV6eZ8x9I7x59OeiGpeVKM9daLj5QUj3A","target":"IdTarget/apply","status":"completed","idempotency_key":"g2d-mxjue80z","invoked_by":"service","invoked_by_id":"inv_134gIhbw8hJV6LU4kTsNtE530ehpMo3ZKX","completion_result":"success","created_at":"2026-12-12T03:17:49.643Z","completed_at":"2026-12-12T03:17:49.691Z"}
+  journal G2-d-target (inv_1kV6eZ8x9I7x59OeiGpeVKM9daLj5QUj3A): 0:Input 1:Run(pre0) 2:Run 3:Run(apply) 4:Run 5:Output
+  counter: bodies 1, apply runs 1, distinct invocation ids 1; pre steps 1
+RESULT A39-G2-handler-d PASS: first applied (want applied); cancel HTTP 409; reissues applied,applied,applied (want applied,applied,applied); bodies 1 (want 1); apply runs 1 (want 1); invocation ids 1 (want 1)
+
+-- G3 sameKey (key g3s-mxjue80z, reissue key g3s-mxjue80z)
+  first cancel HTTP 202
+  second cancel HTTP 202
+  journal G3-sameKey-parent (inv_11xnDk38x12E5bfKkO5lvYmQaJRuY7Ckti): 0:Input 1:Sleep 2:Signal 3:Call 4:CallInvocationId 5:Signal 6:SendSignal 7:Sleep 8:Call 9:Sleep 10:Call 11:CallInvocationId 12:Call 13:Sleep 14:Sleep 15:Call 16:CallInvocationId 17:Call 18:Output
+  y: {"attempt":1,"step":"y","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":4014,"at":1797045487781}
+  re: {"attempt":1,"step":"re","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled","ms":44,"at":1797045490842}
+  re2: {"attempt":1,"step":"re2","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled","ms":15,"at":1797045493867}
+  row {"id":"inv_1hkku7e0ntAc4253Q2AwG8icOWkzgIhavX","target":"IdTarget/apply","status":"completed","idempotency_key":"g3s-mxjue80z","invoked_by":"service","invoked_by_id":"inv_11xnDk38x12E5bfKkO5lvYmQaJRuY7Ckti","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:18:03.770Z","completed_at":"2026-12-12T03:18:07.791Z"}
+  SendSignal targets ["inv_1hkku7e0ntAc4253Q2AwG8icOWkzgIhavX"]; cancel notifications 2; parent success
+  counter: bodies 1, apply runs 0, ids 1
+RESULT A7-A39-G3-sameKey PASS: y CancelledError (want CancelledError); re 409 (want 409); re2 409 (want 409); bodies 1 (want 1); applies 0 (want 0); rows 1 (want 1); signalToChild true (want true)
+
+-- G3 freshKey (key g3f-mxjue80z, reissue key g3f-2-mxjue80z)
+  first cancel HTTP 202
+  second cancel HTTP 202
+  journal G3-freshKey-parent (inv_10FY0lPZSm7E5R1mPgJUWij9Pg4sbF1ciJ): 0:Input 1:Sleep 2:Signal 3:Call 4:CallInvocationId 5:Signal 6:SendSignal 7:Sleep 8:Call 9:Sleep 10:Call 11:CallInvocationId 12:Call 13:Sleep 14:Sleep 15:Call 16:CallInvocationId 17:Call 18:Output
+  y: {"attempt":1,"step":"y","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":2568,"at":1797045498364}
+  re: {"attempt":1,"step":"re","settled":"resolved","value":"applied:g3freshKey-mxjue80z","ms":10094,"at":1797045511468}
+  re2: {"attempt":1,"step":"re2","settled":"resolved","value":"applied:g3freshKey-mxjue80z","ms":13,"at":1797045514488}
+  row {"id":"inv_1kTQe0zESBIM6FBEAwOsJylQLO9CV9Be8L","target":"IdTarget/apply","status":"completed","idempotency_key":"g3f-mxjue80z","invoked_by":"service","invoked_by_id":"inv_10FY0lPZSm7E5R1mPgJUWij9Pg4sbF1ciJ","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:18:15.805Z","completed_at":"2026-12-12T03:18:18.376Z"}
+  row {"id":"inv_11WIAdUs0Hbh6crHnuufLKE9xcQvzpPBmc","target":"IdTarget/apply","status":"completed","idempotency_key":"g3f-2-mxjue80z","invoked_by":"service","invoked_by_id":"inv_10FY0lPZSm7E5R1mPgJUWij9Pg4sbF1ciJ","completion_result":"success","created_at":"2026-12-12T03:18:21.377Z","completed_at":"2026-12-12T03:18:31.451Z"}
+  SendSignal targets ["inv_1kTQe0zESBIM6FBEAwOsJylQLO9CV9Be8L"]; cancel notifications 2; parent success
+  counter: bodies 2, apply runs 1, ids 2
+RESULT A7-A39-G3-freshKey PASS: y CancelledError (want CancelledError); re applied (want applied); re2 applied (want applied); bodies 2 (want 2); applies 1 (want 1); rows 2 (want 2); signalToChild true (want true)
+
+-- G3 objectSameKey (key g3o-mxjue80z, reissue key g3o-mxjue80z)
+  hold the object key 14 s: inv_1kfbQAnu3Eip4kCZS61ggm6xCk7YpuOg0g
+  first cancel HTTP 202
+  second cancel HTTP 202
+  journal G3-objectSameKey-parent (inv_1kAf6kdciFhJ4rkitFUVpoozvaJ27V4jQd): 0:Input 1:Sleep 2:Signal 3:Call 4:CallInvocationId 5:Signal 6:SendSignal 7:Sleep 8:Call 9:Sleep 10:Call 11:CallInvocationId 12:Call 13:Sleep 14:Sleep 15:Call 16:CallInvocationId 17:Call 18:Output
+  y: {"attempt":1,"step":"y","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":2287,"at":1797045520691}
+  re: {"attempt":1,"step":"re","settled":"resolved","value":"applied:g3objectSameKey-mxjue80z","ms":5414,"at":1797045529111}
+  re2: {"attempt":1,"step":"re2","settled":"resolved","value":"applied:g3objectSameKey-mxjue80z","ms":19,"at":1797045532138}
+  row {"id":"inv_1kfbQAnu3Eip07z8STMJB7trgCl2JCpkv2","target":"IdObject/g3obj-mxjue80z/apply","status":"completed","idempotency_key":"g3o-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1kAf6kdciFhJ4rkitFUVpoozvaJ27V4jQd","completion_result":"success","created_at":"2026-12-12T03:18:43.705Z","completed_at":"2026-12-12T03:18:49.098Z"}
+  SendSignal targets ["inv_1kfbQAnu3Eip07z8STMJB7trgCl2JCpkv2"]; cancel notifications 2; parent success
+  counter: bodies 1, apply runs 1, ids 1
+RESULT A7-A39-G3-objectSameKey PASS: y CancelledError (want CancelledError); re applied (want applied); re2 applied (want applied); bodies 1 (want 1); applies 1 (want 1); rows 1 (want 1); signalToChild true (want true)
+
+-- G3 sendAttach (key g3a-mxjue80z, reissue key g3a-mxjue80z)
+  first cancel HTTP 202
+  second cancel HTTP 202
+  journal G3-sendAttach-parent (inv_1kjS19vjeEYE0IGdbxpjEOcpSH5FSmtjE4): 0:Input 1:Sleep 2:Signal 3:OneWayCall 4:CallInvocationId 5:AttachInvocation 6:Signal 7:Sleep 8:Sleep 9:AttachInvocation 10:AttachInvocation 11:AttachInvocation 12:Output
+  y: {"attempt":1,"step":"y","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":4009,"at":1797045540767}
+  re: {"attempt":1,"step":"re","settled":"resolved","value":"applied:g3sendAttach-mxjue80z","ms":1029,"at":1797045544802}
+  row {"id":"inv_13WbY340jU9U5m7ZlIPLfZx6k3f8Rjp1gP","target":"IdTarget/apply","status":"completed","idempotency_key":"g3a-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1kjS19vjeEYE0IGdbxpjEOcpSH5FSmtjE4","completion_result":"success","created_at":"2026-12-12T03:18:56.755Z","completed_at":"2026-12-12T03:19:04.793Z"}
+  SendSignal targets []; cancel notifications 2; parent success
+  counter: bodies 1, apply runs 1, ids 1
+RESULT A7-A39-G3-sendAttach PASS: y CancelledError (want CancelledError); re applied (want applied); bodies 1 (want 1); applies 1 (want 1); rows 1 (want 1); signalToChild false (want false)
+CONTROL A39-G3-freshKeyUnderSameKeyCheck FAILS AS REQUIRED: failed: re applied (want 409); re2 applied (want 409); bodies 2 (want 1); applies 1 (want 0); rows 2 (want 1)
+
+-- G4 kill during compensation (prefix g4k)
+  first cancel HTTP 202
+  journal G4-kill-before (inv_1ik6dMc4VKWz7ugve5w5l5OMJy9TDNRfDo): 0:Input 1:Call 2:CallInvocationId 3:Call 4:Sleep 5:Signal 6:SendSignal 7:OneWayCall 8:CallInvocationId 9:Call 10:CallInvocationId
+  kill HTTP 200 
+  journal G4-kill-after (inv_1ik6dMc4VKWz7ugve5w5l5OMJy9TDNRfDo): 0:Input 1:Call 2:CallInvocationId 3:Call 4:Sleep 5:Signal 6:SendSignal 7:OneWayCall 8:CallInvocationId 9:Call 10:CallInvocationId
+  row {"id":"inv_1ik6dMc4VKWz7ugve5w5l5OMJy9TDNRfDo","target":"IdParent/killDuring","status":"completed","idempotency_key":"01M9M45T1JH6C15K44NZA5F1B0","completion_result":"failure","completion_failure":"[409] killed","completed_at":"2026-12-12T03:19:12.797Z"}
+  row {"id":"inv_177xtp5edxYa3BgYXDdQ7oxWyk8NvnId9L","target":"IdTarget/apply","status":"completed","completion_result":"success"}
+  row {"id":"inv_1d8UCEKMPjgR3OKNy8UMkaQnW4JavumXAd","target":"IdLeaf/hold","status":"completed","completion_result":"failure","completion_failure":"[409] killed"}
+  row {"id":"inv_14pIbE7HgGNB6FQmWR2LMBrnjuuLD5mnMG","target":"IdTarget/apply","status":"completed","completion_result":"failure","completion_failure":"[409] killed"}
+  row {"id":"inv_1hYpr80jXxtz4ALYh65WUaldK2nHKQRaw1","target":"IdLeaf/hold","status":"completed","completion_result":"failure","completion_failure":"[409] killed"}
+  journal G4-kill-child (inv_14pIbE7HgGNB6FQmWR2LMBrnjuuLD5mnMG): 0:Input 1:Run(pre0) 2:Run 3:Call 4:CallInvocationId
+  counter g4k-call: bodies 1, apply runs 0
+  counter g4k-call-leaf: bodies 1, apply runs 0
+  counter g4k-send: bodies 1, apply runs 0
+  ingress reissue with the child's key: HTTP 409 {"code":409,"message":"killed","source":"invocation"}; bodies 1 -> 1
+RESULT A40-kill PASS: parent killed (want killed); child killed (want killed); grandchild killed (want killed); c0 success (want success); newCommandsAfterKill 0 (want 0); reissue 409 (want 409)
+RESULT A40-kill-oneWaySend PASS: one-way send child killed (source predicts killed; the docs say sends are not killed)
+
+-- G4 cancel during compensation (prefix g4c)
+  first cancel HTTP 202
+  journal G4-cancel-before (inv_1jmr1zHB3kFw6k2Nf6jmsFoaoaKiEXsTOd): 0:Input 1:Call 2:CallInvocationId 3:Call 4:Sleep 5:Signal 6:SendSignal 7:OneWayCall 8:CallInvocationId 9:Call 10:CallInvocationId
+  cancel HTTP 202 
+  journal G4-cancel-after (inv_1jmr1zHB3kFw6k2Nf6jmsFoaoaKiEXsTOd): 0:Input 1:Call 2:CallInvocationId 3:Call 4:Sleep 5:Signal 6:SendSignal 7:OneWayCall 8:CallInvocationId 9:Call 10:CallInvocationId 11:Signal 12:SendSignal 13:Run(after) 14:Run 15:Output
+  row {"id":"inv_1jmr1zHB3kFw6k2Nf6jmsFoaoaKiEXsTOd","target":"IdParent/killDuring","status":"completed","idempotency_key":"01M9M46R5ZQEZS2NQS9J23FEN9","completion_result":"success","completed_at":"2026-12-12T03:19:39.859Z"}
+  row {"id":"inv_1hvniW3LzCHY6UHwvckofSgKQDQnooIbAZ","target":"IdTarget/apply","status":"completed","completion_result":"success"}
+  row {"id":"inv_1d1i2igMrVmd69ODxODuirlZwOgslQAIpm","target":"IdTarget/apply","status":"completed","completion_result":"failure","completion_failure":"[409] Cancelled"}
+  row {"id":"inv_1cR7Nzgl6Sjz6CAXEQ1Y1LyBBx5ldXyRmp","target":"IdLeaf/hold","status":"completed","completion_result":"success"}
+  row {"id":"inv_1fBbAMfHjx9U5jS0J9DTrO9xSTa2QQTbGx","target":"IdLeaf/hold","status":"completed","completion_result":"failure","completion_failure":"[409] Cancelled"}
+  journal G4-cancel-child (inv_1d1i2igMrVmd69ODxODuirlZwOgslQAIpm): 0:Input 1:Run(pre0) 2:Run 3:Call 4:CallInvocationId 5:Signal 6:SendSignal 7:Output
+  counter g4c-call: bodies 1, apply runs 0
+  counter g4c-call-leaf: bodies 1, apply runs 0
+  counter g4c-send: bodies 1, apply runs 1
+  ingress reissue with the child's key: HTTP 409 {"code":409,"message":"Cancelled","source":"invocation"}; bodies 1 -> 1
+CONTROL A40-cancelInsteadOfKill FAILS AS REQUIRED: failed: parent success (want killed); child completed:[409] Cancelled (want killed); grandchild completed:[409] Cancelled (want killed); newCommandsAfterKill 3 (want 0)
+
+-- G5 cancel and kill after completion
+  completed inv_1gppq5IYfVM54pey2InL3kur8KaG2lK5dK: cancel HTTP 409 {"message":"The invocation 'inv_1gppq5IYfVM54pey2InL3kur8KaG2lK5dK' was already completed.","restate_code":null}; kill HTTP 409 {"message":"The invocation 'inv_1gppq5IYfVM54pey2InL3kur8KaG2lK5dK' was already completed.","restate_code":null}
+  journal G5-completed-after (inv_1gppq5IYfVM54pey2InL3kur8KaG2lK5dK): 0:Input 1:Run(pre0) 2:Run 3:Run(apply) 4:Run 5:Output
+  status row and journal unchanged: true; reissue HTTP 200 "applied:g5-mxjue80z"; bodies 1
+  IdShort inv_18022xp8NQyK5rTK9QQdmTes71BCurDJmz 12 s after completion (retention 4 s): cancel HTTP 409 {"message":"The invocation 'inv_18022xp8NQyK5rTK9QQdmTes71BCurDJmz' was already completed.","restate_code":null}; rows 1
+RESULT A41 FAIL: failed: cancel after retention 409
+  cancel of a running invocation: HTTP 202; its caller got HTTP 409
+CONTROL A41-runningCancel FAILS AS REQUIRED: cancel of a running invocation HTTP 202
+
+-- G6 three cancels (prefix g6t)
+  cancels HTTP 202,202,202
+  journal G6-three-parent (inv_19OftqvTYREC1hGKFIZgWmeUYgO8DT2HDk): 0:Input 1:Sleep 2:Signal 3:Call 4:CallInvocationId 5:Signal 6:SendSignal 7:Call 8:CallInvocationId 9:Call 10:Signal 11:SendSignal 12:Run(after) 13:Run 14:Output
+  y1: {"attempt":1,"step":"y1","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":3093,"at":1797045626037}
+  y2: {"attempt":1,"step":"y2","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":4006,"at":1797045630043}
+  after: {"attempt":1,"step":"after","settled":"resolved","value":"after","ms":16,"at":1797045630059}
+  SendSignal targets ["y1","y2"]; cancel notifications 3; attempts 1
+RESULT A42 PASS: notifications 3 (want 3); signals ["y1","y2"] (want ["y1","y2"]); y1 "CancelledError" (want "CancelledError"); y2 "CancelledError" (want "CancelledError"); after "resolved" (want "resolved"); outcome "success" (want "success")
+
+-- G6 two cancels (prefix g6w)
+  cancels HTTP 202,202
+  journal G6-two-parent (inv_1axGg2kmk5J51zMR3Z6UydDlBrhl5eBzfG): 0:Input 1:Sleep 2:Signal 3:Call 4:CallInvocationId 5:Signal 6:SendSignal 7:Call 8:CallInvocationId 9:Call 10:Call 11:Run(after) 12:Run 13:Output
+  y1: {"attempt":1,"step":"y1","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":4005,"at":1797045638057}
+  y2: {"attempt":1,"step":"y2","settled":"resolved","value":"applied:g6w-y2","ms":10067,"at":1797045648125}
+  after: {"attempt":1,"step":"after","settled":"resolved","value":"after","ms":4,"at":1797045648131}
+  SendSignal targets ["y1"]; cancel notifications 2; attempts 1
+CONTROL A42-twoCancels FAILS AS REQUIRED: failed: notifications 2 (want 3); signals ["y1"] (want ["y1","y2"]); y2 "applied" (want "CancelledError")
+
+-- G7 retention with cleanup interval default (1h); prediction written after the first run (post hoc)
+  cancel HTTP 202; first caller HTTP 409
+  reissue at +1500 ms: HTTP 409 {"code":409,"message":"Cancelled","source":"invocation"} x-restate-id inv_1awi5V9uLp8n4ZbJU6jctbiWheQzlOfZ3e
+  reissue at +14000 ms: HTTP 409 {"code":409,"message":"Cancelled","source":"invocation"} x-restate-id inv_1awi5V9uLp8n4ZbJU6jctbiWheQzlOfZ3e
+  row {"id":"inv_1awi5V9uLp8n4ZbJU6jctbiWheQzlOfZ3e","target":"IdShort/apply","status":"completed","idempotency_key":"g7-mxjue80z","invoked_by":"ingress","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:20:48.216Z","completed_at":"2026-12-12T03:20:49.601Z"}
+  cancel 12 s after completion (retention 4 s): HTTP 409 {"message":"The invocation 'inv_1jBxd0KgaB9S0GEeO9OG0jp1Fwklaa10VH' was already completed.","restate_code":null}
+RESULT A39-A41-G7-defaultCleanup-posthoc PASS: reissues 409,409 (want 409,409); bodies 1, ids 1 (want 1, 1); cancel after retention HTTP 409 (want 409)
+
+-- G8 A43 attach with three cancels (prefix a43a-mxjue80z)
+  requests HTTP 202,202,202 at 1797045676768,1797045681273,1797045686863
+  journal G8-attach-parent (inv_1lBa6dkRtwzg7awlgc6dHzCLxszu9VrQIT): 0:Input 1:Sleep 2:Signal 3:OneWayCall 4:CallInvocationId 5:OneWayCall 6:CallInvocationId 7:AttachInvocation 8:Signal 9:AttachInvocation 10:Signal 11:AttachInvocation 12:AttachInvocation 13:AttachInvocation 14:AttachInvocation 15:AttachInvocation 16:AttachInvocation 17:Run(after) 18:Run 19:Output
+  journal G8-attach-child1 (inv_1lnKXUDiK5FT55CAqUpxrqioOd0Ind38lR): 0:Input 1:Run(pre0) 2:Run 3:Sleep 4:Sleep 5:Run(apply) 6:Run 7:Output
+  journal G8-attach-child2 (inv_13cj8lzDC0y24LDasDA7O2tibCgZm7vstY): 0:Input 1:Run(pre0) 2:Run 3:Sleep 4:Sleep 5:Run(apply) 6:Run 7:Output
+  row {"id":"inv_1lBa6dkRtwzg7awlgc6dHzCLxszu9VrQIT","target":"IdParent/attachThree","status":"completed","idempotency_key":"01M9M49SM9EGKW3AAWS26P59BW","completion_result":"success","completed_at":"2026-12-12T03:21:31.800Z"}
+  row {"id":"inv_1lnKXUDiK5FT55CAqUpxrqioOd0Ind38lR","target":"IdTarget/apply","status":"completed","idempotency_key":"a43a-mxjue80z-k1-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1lBa6dkRtwzg7awlgc6dHzCLxszu9VrQIT","completion_result":"success","created_at":"2026-12-12T03:21:19.686Z","completed_at":"2026-12-12T03:21:31.751Z"}
+  row {"id":"inv_13cj8lzDC0y24LDasDA7O2tibCgZm7vstY","target":"IdTarget/apply","status":"completed","idempotency_key":"a43a-mxjue80z-k2-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1lBa6dkRtwzg7awlgc6dHzCLxszu9VrQIT","completion_result":"success","created_at":"2026-12-12T03:21:19.686Z","completed_at":"2026-12-12T03:21:31.751Z"}
+  final {"attempt":1,"step":"a1:final","settled":"resolved","value":"applied:a43a-mxjue80z-c1","ms":4390,"ticks":3,"at":1797045691763}
+  final {"attempt":1,"step":"a2:final","settled":"resolved","value":"applied:a43a-mxjue80z-c2","ms":15,"ticks":1,"at":1797045691780}
+  event {"attempt":1,"step":"a1#2:start","at":1797045683361}
+  event {"attempt":1,"step":"a1#2","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":4011,"at":1797045687372}
+  event {"attempt":1,"step":"a1#3:start","at":1797045687372}
+  event {"attempt":1,"step":"a1#3","settled":"resolved","value":"applied:a43a-mxjue80z-c1","ms":4390,"at":1797045691762}
+  event {"attempt":1,"step":"a1:final","settled":"resolved","value":"applied:a43a-mxjue80z-c1","ms":4390,"ticks":3,"at":1797045691763}
+  event {"attempt":1,"step":"a2:final","settled":"resolved","value":"applied:a43a-mxjue80z-c2","ms":15,"ticks":1,"at":1797045691780}
+  SendSignal targets []; to children 0; cancel notifications 3; ticks [3,1]; attempts 1
+  counter a43a-mxjue80z-c1: bodies 1, apply runs 1
+  counter a43a-mxjue80z-c2: bodies 1, apply runs 1
+RESULT A43-attachThreeCancels PASS: notifications 3 (want 3); signalsAll [] (want []); bodies [1,1] (want [1,1]); applies [1,1] (want [1,1]); finals ["applied:c1","applied:c2"] (want ["applied:c1","applied:c2"]); after "resolved" (want "resolved"); outcome "success" (want "success"); children ["success","success"] (want ["success","success"])
+
+-- G8 A43 call with three cancels (prefix a43c-mxjue80z)
+  requests HTTP 202,202,409 at 1797045700577,1797045705032,1797045710939
+  journal G8-call-parent (inv_1hdhlhWKRLsX3wZDVfOjTXtkAW69wn6CLT): 0:Input 1:Sleep 2:Signal 3:Call 4:CallInvocationId 5:Call 6:CallInvocationId 7:Signal 8:SendSignal 9:SendSignal 10:Call 11:Call 12:Run(after) 13:Run 14:Output
+  journal G8-call-child1 (inv_11NbCSrlV23R6tJPp1V1BjXF7rX8FAWKx9): 0:Input 1:Run(pre0) 2:Run 3:Sleep 4:Signal 5:Output
+  journal G8-call-child2 (inv_11N1w6nVD7xz6brleqpZwqYnMiZeagfiYG): 0:Input 1:Run(pre0) 2:Run 3:Sleep 4:Signal 5:Output
+  row {"id":"inv_1hdhlhWKRLsX3wZDVfOjTXtkAW69wn6CLT","target":"IdParent/attachThree","status":"completed","idempotency_key":"01M9M4AGW609CMKK96HD50ZV03","completion_result":"success","completed_at":"2026-12-12T03:21:47.486Z"}
+  row {"id":"inv_11NbCSrlV23R6tJPp1V1BjXF7rX8FAWKx9","target":"IdTarget/apply","status":"completed","idempotency_key":"a43c-mxjue80z-k1-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1hdhlhWKRLsX3wZDVfOjTXtkAW69wn6CLT","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:21:43.431Z","completed_at":"2026-12-12T03:21:47.455Z"}
+  row {"id":"inv_11N1w6nVD7xz6brleqpZwqYnMiZeagfiYG","target":"IdTarget/apply","status":"completed","idempotency_key":"a43c-mxjue80z-k2-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1hdhlhWKRLsX3wZDVfOjTXtkAW69wn6CLT","completion_result":"failure","completion_failure":"[409] Cancelled","created_at":"2026-12-12T03:21:43.431Z","completed_at":"2026-12-12T03:21:47.455Z"}
+  final {"attempt":1,"step":"a1:final","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":4010,"ticks":1,"at":1797045707437}
+  final {"attempt":1,"step":"a2:final","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled","ms":36,"ticks":1,"at":1797045707473}
+  event {"attempt":1,"step":"a1:final","settled":"rejected","error":"CancelledError","code":409,"message":"Cancelled","ms":4010,"ticks":1,"at":1797045707437}
+  event {"attempt":1,"step":"a2:final","settled":"rejected","error":"TerminalError","code":409,"message":"Cancelled","ms":36,"ticks":1,"at":1797045707473}
+  SendSignal targets ["inv_11NbCSrlV23R6tJPp1V1BjXF7rX8FAWKx9","inv_11N1w6nVD7xz6brleqpZwqYnMiZeagfiYG"]; to children 2; cancel notifications 2; ticks [1,1]; attempts 1
+  counter a43c-mxjue80z-c1: bodies 1, apply runs 0
+  counter a43c-mxjue80z-c2: bodies 1, apply runs 0
+CONTROL A43-asRequestResponseCalls FAILS AS REQUIRED: failed: notifications 2 (want 3); signalsAll ["inv_11NbCSrlV23R6tJPp1V1BjXF7rX8FAWKx9","inv_11N1w6nVD7xz6brleqpZwqYnMiZeagfiYG"] (want []); applies [0,0] (want [1,1]); finals ["rejected:409","rejected:409"] (want ["applied:c1","applied:c2"]); children ["completed:[409] Cancelled","completed:[409] Cancelled"] (want ["success","success"])
+RESULT A43-control-mechanism PASS: SendSignal to children 2 (want at least 1); applies [0,0] (want at least one 0)
+
+-- G8 A43 attach then kill (prefix a43k-mxjue80z)
+  journal G8-attach-kill-before (inv_1kMLSgej47uA2qOXaSdJ1ZpziCrGIypMzA): 0:Input 1:Sleep 2:Signal 3:OneWayCall 4:CallInvocationId 5:OneWayCall 6:CallInvocationId 7:AttachInvocation
+  requests HTTP 202,200 at 1797045716627,1797045723476
+  journal G8-attach-kill-parent (inv_1kMLSgej47uA2qOXaSdJ1ZpziCrGIypMzA): 0:Input 1:Sleep 2:Signal 3:OneWayCall 4:CallInvocationId 5:OneWayCall 6:CallInvocationId 7:AttachInvocation
+  journal G8-attach-kill-child1 (inv_1c3H6YqSJ4lH25u1rFkd5utgJyjtOiFt8y): 0:Input 1:Run(pre0) 2:Run 3:Sleep
+  journal G8-attach-kill-child2 (inv_19bCSc6jDjsQ4JtGi0YvBHIFkyMFi2dcqY): 0:Input 1:Run(pre0) 2:Run 3:Sleep
+  row {"id":"inv_1kMLSgej47uA2qOXaSdJ1ZpziCrGIypMzA","target":"IdParent/attachThree","status":"completed","idempotency_key":"01M9M4B0J1FXCFD75FPV97GHJS","completion_result":"failure","completion_failure":"[409] killed","completed_at":"2026-12-12T03:22:03.477Z"}
+  row {"id":"inv_1c3H6YqSJ4lH25u1rFkd5utgJyjtOiFt8y","target":"IdTarget/apply","status":"completed","idempotency_key":"a43k-mxjue80z-k1-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1kMLSgej47uA2qOXaSdJ1ZpziCrGIypMzA","completion_result":"failure","completion_failure":"[409] killed","created_at":"2026-12-12T03:21:59.470Z","completed_at":"2026-12-12T03:22:03.489Z"}
+  row {"id":"inv_19bCSc6jDjsQ4JtGi0YvBHIFkyMFi2dcqY","target":"IdTarget/apply","status":"completed","idempotency_key":"a43k-mxjue80z-k2-mxjue80z","invoked_by":"service","invoked_by_id":"inv_1kMLSgej47uA2qOXaSdJ1ZpziCrGIypMzA","completion_result":"failure","completion_failure":"[409] killed","created_at":"2026-12-12T03:21:59.470Z","completed_at":"2026-12-12T03:22:03.489Z"}
+  final undefined
+  final undefined
+  SendSignal targets []; to children 0; cancel notifications 1; ticks [null,null]; attempts 1
+  counter a43k-mxjue80z-c1: bodies 1, apply runs 0
+  counter a43k-mxjue80z-c2: bodies 1, apply runs 0
+  ingress with child 1's key after kill: HTTP 409 {"code":409,"message":"killed","source":"invocation"}
+RESULT A43-kill-pinned PASS: parent "killed" (want "killed"); children ["killed","killed"] (want ["killed","killed"]); applies [0,0] (want [0,0]); newCommandsAfterKill 0 (want 0)
+
+SDK log WARN/ERROR lines: 32
+
+2 FAILURE(S) (fixtures and controls)
+
+== exit: live 1

@@ -1,5 +1,6 @@
 -R Scheduling Scheduling
 -R Executor Durable
+-R ClockRule ClockRule
 Scheduling/Model.v
 Scheduling/Executor.v
 Scheduling/Statements.v
@@ -69,3 +70,8 @@ Executor/TimeFresh3.v
 Executor/Time.v
 Executor/StepHeldOrder.v
 Executor/ArrivalRunFromState.v
+ClockRule/Defs.v
+ClockRule/Lemmas.v
+ClockRule/Statements.v
+ClockRule/NonVacuity.v
+ClockRule/Refuted.v

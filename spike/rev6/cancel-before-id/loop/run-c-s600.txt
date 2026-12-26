@@ -1,0 +1,71 @@
+variant c; S_MS=600 CANCEL_DELAYS=20,60,100,350; server: restate-server 1.8.1; node v26.6.0; started 2026-12-12T03:24:34Z
+0 main inv_1bHbomleVnKt4jQpv62RUbsvEr7SyuFvMU sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=20 cancelMs=30
+1 main inv_1afxd3M3iVDD3fyScMAJGb1npqdlLwVPCc sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=60 cancelMs=490
+2 main inv_154glFUbvVlL2VnhYeHvPcrcQGGwRZQczd sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=100 cancelMs=467
+3 control inv_1fMyuDABx4pG7DbxCxe8iz8GXU6fkFtpCY sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=474
+4 main inv_1lb4MLQtNFeO5ImQAuLEeBNp4KpxJ1s1eQ sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=350 cancelMs=460
+5 main inv_1eB29IbHOQHn4AiRiLP4A1rBjwtbeoN8R5 sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=20 cancelMs=510
+6 main inv_1a15vCmOlJSr59zsvwDqmwifZZmbZCiVR8 sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=60 cancelMs=491
+7 control inv_1fKSlTyMgvm103EZttqu9KQZ9bj5a3vLs9 sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=472
+8 main inv_1dDPn4ODjtoM7eJfyA3ejSEyXDFmRtmp8D sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=100 cancelMs=107
+9 main inv_11rxgcOPbypp54CtYV0m2kPchiv8ukGvAK sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=350 cancelMs=489
+10 main inv_156PSQM6rZhd68Gc0hSfu1WKRfC4na52X9 sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=20 cancelMs=459
+11 control inv_13eMqAXXQSF80k4LTdxix5IVtyLEMuFy3p sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=490
+12 main inv_1cORqjGZzZk47D3rYttoFZJRP9BEVWH77j sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=60 cancelMs=460
+13 main inv_1bs0asuWlCf26bqBxfjnLWmNIMbCKCj7dg sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=100 cancelMs=465
+14 main inv_16NpWHGQp5aA0SUchhnjd1MbWxziQGCcBw sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=350 cancelMs=471
+15 control inv_14ary2SoLWqh004MPOWbixihzXhCvcIhDb sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=475
+16 main inv_16mZS43vfzQM4BhIzIGFy1XlgtrTyRtUUR sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=20 cancelMs=489
+17 main inv_13XbocTofynZ2GvycrydxtJcV0if7Z0FY5 sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=60 cancelMs=488
+18 main inv_18nechnMxxpu20rufyxV2JSQmUnEbQzp2q sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=100 cancelMs=462
+19 control inv_10je6ak1QHlF5pVJN4ziipPGkd2Fi56T8d sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=466
+20 main inv_14dfxQJrEtpz1XA7orBltrQTq2AfMrncpK sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=350 cancelMs=464
+21 main inv_154glFUbvVlL2grDjCdvwjC8B2XHODZM1b sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=20 cancelMs=474
+22 main inv_17Qaq15K9lrJ6otZjOYWYNjdwGrPjUjMuR sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=60 cancelMs=475
+23 control inv_158TNzRqYjIX3OglPi6WxPR7gJiVflBUVV sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=488
+24 main inv_15DAPK8pPtyE7madS42mcRpNr911fbycP9 sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=100 cancelMs=486
+25 main inv_15Fhwfg2gf7n3ibmzOPicE9zmCEqaOopzq sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=350 cancelMs=473
+26 main inv_16LrqqyZwqIP08resHhNPgBeJfzJihrJUu sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=20 cancelMs=487
+27 control inv_1cX16mAHTe2m6d89sE8gHe8VbtIdV2zvSz sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=487
+28 main inv_1erAFxTSLoDQ51rhpp2mNWdz2qWtotnK9m sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=60 cancelMs=84
+29 control inv_1ga9Pb9A9Q1y0taWkDg5IZELk56rmUTf54 sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=503
+done: mains=22 hazards=22
+== summary
+| group | invocations | 570 seen | final status | attempts | effect count | live = replay |
+|---|---|---|---|---|---|---|
+| main, hazard (cancel < s < id) | 22 | 0 | {"completed:success":22} | {"2":22} | {"1":22} | 22/22 |
+| main, cancel < id, s first | 0 | 0 | {} | {} | {} | 0/0 |
+| main, id < cancel | 0 | 0 | {} | {} | {} | 0/0 |
+| control (id < cancel) | 8 | 0 | {"completed:success":8} | {"2":8} | {"1":8} | 8/8 |
+
+controls with cancel before id: 0
+
+traces (live => last replay), by group:
+  22 x main hazard :: race1 rejected:TerminalError:409:explicit cancel | await2 resolved:sleep | cancelPreviousCalls 1 | childEnd rejected:TerminalError:409:Cancelled  =>  race1 rejected:TerminalError:409:explicit cancel | await2 resolved:sleep | cancelPreviousCalls 1 | childEnd rejected:TerminalError:409:Cancelled
+  8 x control :: race1 rejected:TerminalError:409:explicit cancel | await2 resolved:sleep | cancelPreviousCalls 1 | childEnd rejected:TerminalError:409:Cancelled  =>  race1 rejected:TerminalError:409:explicit cancel | await2 resolved:sleep | cancelPreviousCalls 1 | childEnd rejected:TerminalError:409:Cancelled
+
+journal shapes:
+  22 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, C:SendSignal, N:Call, C:Output
+  8 x control: C:Input, C:Sleep, C:Call, N:CallInvocationId, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:Sleep, N:Sleep, C:SendSignal, N:Call, C:Output
+== sdk log: warn/experimental lines
+   1 [restate][2026-12-12T03:24:32.773Z] WARN: Accepting requests without validating request signatures; handler access must be restricted
+   1 [restate][2026-12-12T03:24:36.518Z][F1Child/slow][inv_1c5yHushBkbv4zlR1c7Vskywij4PLBNeh3] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:36.550Z][F1/main][inv_1bHbomleVnKt4jQpv62RUbsvEr7SyuFvMU] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:40.573Z][F1Child/slow][inv_1dA6LVAZFLNz3QqlTdawDPtjJzQluKTlgB] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:40.589Z][F1/main][inv_1afxd3M3iVDD3fyScMAJGb1npqdlLwVPCc] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:43.079Z][F1Child/slow][inv_19idP9PjCQLu0aRrl5Et4QhFNW26IQsyWd] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:43.098Z][F1/main][inv_154glFUbvVlL2VnhYeHvPcrcQGGwRZQczd] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:45.575Z][F1Child/slow][inv_1k91gaYfT3Os5W5nISSYJx9WBN6NicMEh3] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:45.587Z][F1/control][inv_1fMyuDABx4pG7DbxCxe8iz8GXU6fkFtpCY] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:47.899Z][F1Child/slow][inv_1dZyKZQknuFN0ga0vH4zm7J3EShCRCVA65] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:47.913Z][F1/main][inv_1lb4MLQtNFeO5ImQAuLEeBNp4KpxJ1s1eQ] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:50.614Z][F1Child/slow][inv_1cPtcONYCKcH4rowU7vppYWU56s0MWDhdL] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:50.627Z][F1/main][inv_1eB29IbHOQHn4AiRiLP4A1rBjwtbeoN8R5] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:54.669Z][F1Child/slow][inv_1isXD4vFLyCi2m7z4o5s2rMeA0FrivOJwJ] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:54.692Z][F1/main][inv_1a15vCmOlJSr59zsvwDqmwifZZmbZCiVR8] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:58.736Z][F1Child/slow][inv_18iEf1Awltmx0dQhsAgFIeLGXTsHAP07ip] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:24:58.754Z][F1/control][inv_1fKSlTyMgvm103EZttqu9KQZ9bj5a3vLs9] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:25:02.685Z][F1Child/slow][inv_1iWhPJSEfOjP16BLdrm84MyKZAHPKoyeVb] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:25:02.715Z][F1/main][inv_1dDPn4ODjtoM7eJfyA3ejSEyXDFmRtmp8D] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:25:05.223Z][F1Child/slow][inv_162wigV9OCwN1WST6A1bY4qdp0VwnCNYaJ] WARN: Error when processing a Restate context operation.
+exit 0

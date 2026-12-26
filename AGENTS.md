@@ -41,8 +41,9 @@ Designs and implementation plans live in GitHub issues, not in committed files (
   not a document edit.
 - Run the humanized-prose-review skill on every
   piece of prose another person will read (design docs, issues and comments, READMEs, this file,
-  commit messages, PR descriptions) before filing, committing or publishing it. Put the most
-  significant catalog entries in the commit body.
+  PR descriptions) before filing, committing or publishing it. When a commit changes such prose,
+  put the review's most significant catalog entries in the commit body. For a commit message
+  itself, run only the skill's linter, `tell_lint.py --plain`.
 
 ## Review by eye
 
