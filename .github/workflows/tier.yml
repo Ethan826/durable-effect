@@ -396,6 +396,10 @@ jobs:
         run: node predicates.test.mjs
       - name: Monitors
         run: node monitors.test.mjs
+      - name: Predicates and monitors agree on mutants
+        run: node agreement.test.mjs
+      - name: S15 agrees with its oracle
+        run: node s15.oracle.test.mjs
       - name: Merged search
         run: node merged.test.mjs
       - name: Shards and record files
@@ -430,7 +434,8 @@ jobs:
     timeout-minutes: 350
     strategy: &shards
       fail-fast: false
-      max-parallel: 20
+      # GitHub runs 20 jobs at once for the whole account; leave some free.
+      max-parallel: 12
       matrix:
         k: ${{ fromJSON(needs.plan.outputs.matrix) }}
     # Every run parameter and the code's tree are in the key, so a
