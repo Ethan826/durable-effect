@@ -8,6 +8,10 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { predicates, pairPredicates, boundaries } from './predicates.mjs';
 import * as predicatesModule from './predicates.mjs';
+import { monitors } from './monitors.mjs';
+import { historyFailure } from './hschema.mjs';
+import { streamOf } from './hschema.swaps.mjs';
+import { sweepS2 } from './s2.sweep.mjs';
 
 // ------------------------------------------------------------ builders
 
@@ -3500,6 +3504,70 @@ const REVIEW_6 = [
   ['S17_CONSUME_FIRST', R6.S17_CONSUME_FIRST, 'S17', null],
 ];
 
+// ------------------------------------------ S2 and the journal (de-24)
+
+// Seed `h` with event `pos` of attempt `a` replaced by `change` of a copy:
+// the same event object may also stand in another attempt's trace.
+const withEvent = (h, a, pos, change) => edit(seedOf(h), (c) => {
+  const t = c.attempts[a].trace;
+  t[pos] = change({ ...t[pos] });
+});
+const setIdx = (cmdIdx) => (e) => ({ ...e, cmdIdx });
+const setCmd = (key, v) => (e) => ({ ...e, cmd: { ...e.cmd, [key]: v } });
+const setFiber = (fiber, next) => (e) => ({ ...next(e), fiber });
+// Seed `h` with entry `idx` replaced in every journal by a copy whose
+// command has `key` set to `v`. The events keep the command they carry,
+// which is often the entry's own object.
+const swapEntry = (idx, key, v) => (j) => j.forEach((x, k) => {
+  if (x.idx === idx && x.e === 'cmd') {
+    j[k] = { ...x, cmd: { ...x.cmd, [key]: v } };
+  }
+});
+const withEntry = (h, idx, key, v) => edit(seedOf(h), (c) => {
+  const swap = swapEntry(idx, key, v);
+  c.attempts.forEach((x) => { swap(x.journalIn); swap(x.journalOut); });
+});
+// FROZEN_SDK's sdkIssue, at trace position 8.
+const sdkAs = (change) => withEvent(FROZEN_SDK, 0, 8, change);
+const ISSUE_AFTER_END = edit(seedOf(EXIT_REABORT), (c) => {
+  c.attempts[0].trace.push({ ...T.fi(3, 'first'),
+    cmd: { c: 'run', op: 'r1' } });
+});
+// The cut moved before the sdkIssue, and its entry 5 dropped.
+const SDK_AFTER_END = edit(seedOf(FROZEN_SDK), (c) => {
+  const a = c.attempts[0];
+  a.journalOut = a.journalOut.slice(0, 5);
+  a.end.at = 7;
+});
+const NOT_OWNER = 'command issued by a fiber that does not own it';
+const OTHER_ISSUER = 'replay issues a journal command from another fiber';
+// [what, history, want]: want is true for any rejection, a message for a
+// rejection with that message, or null for an acceptance.
+const S2_JOURNAL = [
+  ['an sdkIssue whose index has no entry', sdkAs(setIdx(99)), true],
+  ['an sdkIssue naming the entry of the run r1', sdkAs(setIdx(3)), true],
+  ['a call whose entry has another op', withEntry(EXIT_CALL, 2, 'op', 'zz9'),
+    true],
+  ['a clock sample whose entry has another op',
+    withEntry(RUN, 0, 'op', 'zz9'), true],
+  ['a deadline sleep whose entry has another op',
+    withEntry(DEADLINE, 3, 'op', 'zz9'), true],
+  ['EXIT_REABORT replaying an issue with no entry',
+    withEvent(EXIT_REABORT, 1, 4, setIdx(99)), true],
+  ['CLOSE_REABORT replaying an issue with no entry',
+    withEvent(CLOSE_REABORT, 1, 4, setIdx(99)), true],
+  ['an issue whose cmd differs only in c',
+    withEvent(EXIT_RUN, 0, 4, setCmd('c', 'call')), true],
+  ['an sdkIssue naming a cancel entry', sdkAs(setIdx(4)), true],
+  ['CLOSING with c1 issued by f0 and renamed', withEvent(CLOSING, 0, 4,
+    setFiber('f0', setCmd('op', 'zz9'))), NOT_OWNER],
+  ['EXIT_REABORT replaying its sample from f0, renamed',
+    withEvent(EXIT_REABORT, 1, 1, setFiber('f0', setCmd('op', 'zz9'))),
+    OTHER_ISSUER],
+  ['an issue after end.at with no entry', ISSUE_AFTER_END, null],
+  ['an sdkIssue after end.at with no entry', SDK_AFTER_END, null],
+];
+
 // An extra case's name, ending with its must-fail name if it has one.
 const extraName = ([id, bad], k) => {
   const row = MUST_FAIL.find((m) => m[1] === bad && m[2] === id);
@@ -3766,12 +3834,49 @@ const entryStep = (R) => {
     'H0: history does not decode at attempts.1.journalIn.0');
 };
 
+// de-24: S2's predicate and monitor alike judge each fixture of
+// S2_JOURNAL as it wants, and each fixture decodes, so that both judge it.
+const s2Monitor = monitors.find((m) => m.id === 'S2');
+const monitorS2 = (h) => s2Monitor.verdict(streamOf(h)
+  .reduce(s2Monitor.step, s2Monitor.init()));
+const fits = (want, got) => (want === null ? got === null
+  : got !== null && (want === true || got.msg === want));
+const wanted = (want) => {
+  if (want === null) return 'accepts';
+  return want === true ? 'rejects' : `rejects with "${want}"`;
+};
+const s2Fixture = (R) => ([what, h, want]) => {
+  R.report(historyFailure(h) === null, `S2 fixture decodes: ${what}`);
+  const judge = ([half, got]) => R.report(fits(want, got),
+    `S2's ${half} ${wanted(want)} ${what}`, asMsg(got));
+  [['predicate', checkOf('S2')(h)], ['monitor', monitorS2(h)]]
+    .forEach(judge);
+};
+const s2JournalStep = (R) => S2_JOURNAL.forEach(s2Fixture(R));
+
+// de-24's sweep (s2.sweep.mjs) over HISTORIES and SEEDS, with its floors:
+// the least number of mutants that decode, by kind and event type.
+const SWEEP_FLOORS = { 'index issue': 488, 'index sdkIssue': 8,
+  'event issue': 632, 'event sdkIssue': 16,
+  'entry issue': 632, 'entry sdkIssue': 16 };
+const sweepStep = (R) => {
+  const { counts, problems } = sweepS2([...HISTORIES, ...SEEDS]);
+  problems.forEach((p) => R.report(false, `sweep: ${p}`));
+  const atFloor = ([key, floor]) => {
+    const n = counts[key] ?? 0;
+    console.log(`sweep: ${n} ${key} mutants decode (floor ${floor})`);
+    R.report(n >= floor, `sweep: at least ${floor} ${key} mutants`, `: ${n}`);
+  };
+  Object.entries(SWEEP_FLOORS).forEach(atFloor);
+  R.report(problems.length === 0, 'sweep: S2 rejects every mutant');
+};
+
 const main = () => {
   const R = reporter();
   const runStep = (step) => step(R);
   [validStep, caseStep, removalStep, singleRuleStep, namedStep, draftStep,
     pairStep, boundaryStep, noAttemptsStep, manyFaultsStep, review5Step,
-    review6Step, entryStep].forEach(runStep);
+    review6Step, entryStep, s2JournalStep, sweepStep].forEach(runStep);
   R.print();
 };
 

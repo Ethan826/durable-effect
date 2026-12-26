@@ -16,8 +16,8 @@ import C15 from './fixtures/issue55/C-S15.json' with { type: 'json' };
 const KNOWN = [{
   history: 'review6:EXIT_CALL_CANCEL_IDX', list: 'failing',
   oracle: 'accept', predicate: MSG.missed,
-  why: 'Trace events: "the executor issued this command". H3 checks ' +
-    "the last issue's own cmd on mismatch. It records the owed cancel.",
+  why: "The issue's cmd is the owed cancel. Its cmdIdx names another " +
+    "command's entry. S2 rejects that (HISTORY.md, Journal entries).",
 }, {
   history: 'review6:B_S15_CALL_RENAMED', list: 'hRejected',
   oracle: MSG.held, predicate: 'accept',

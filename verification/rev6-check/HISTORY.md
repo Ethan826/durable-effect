@@ -94,6 +94,14 @@ Value =
 
 Entries are numbered in journal order. A retryable failure is never an entry.
 
+The `cmdIdx` of an `issue` or `sdkIssue` event is the journal index of its command's `cmd` entry,
+and the `cmd` in that entry equals the event's. The rule has two exceptions. A command issued after
+`end.at`, when the attempt has already ended, has no entry. In an attempt that ends with detail
+"mismatch", the last `issue` up to `end.at` has the index of the `cmd` entry in `journalIn` that
+its command differs from. S2 checks the rule for every `issue` and `sdkIssue` event up to
+`end.at`. It rejects every attempt that ends with "mismatch", and the check `H` ("Why each event
+happened", below) checks that the command and the entry really differ.
+
 ## Trace events
 
 ```

@@ -478,16 +478,22 @@ const S10 = projectionClaim((e) => (e.t === 'draw' ? { f: e.fiber, v: e.value } 
 
 // =====================================================================
 // S2: commands issued in journal order, by their owners, the same on replay.
-// Kept for the open attempt: the issues so far (index, fiber, position).
-// Kept across attempts: each attempt's first issuer and command per index.
+// Kept for the open attempt: the issues so far (index, fiber, position and
+// command) and the sdkIssues so far (index, position and command), each
+// command with its keys sorted. Kept across attempts: each attempt's first
+// issuer and command per index.
 
 const S2 = {
-  mut: { issue: ['iss'] },
+  mut: { issue: ['iss'], sdkIssue: ['sdk'] },
   x0: () => ({ firsts: [] }),
-  fresh: () => ({ iss: [] }),
+  fresh: () => ({ iss: [], sdk: [] }),
   event: (a, e) => {
     if (e.t === 'issue') {
-      a.iss.push({ pos: e.pos, idx: e.cmdIdx, fiber: e.fiber });
+      a.iss.push(def({ pos: e.pos, idx: e.cmdIdx, fiber: e.fiber,
+        cmd: sortKeys(e.cmd) }));
+    }
+    if (e.t === 'sdkIssue') {
+      a.sdk.push(def({ pos: e.pos, idx: e.cmdIdx, cmd: sortKeys(e.cmd) }));
     }
   },
   end: (a, item, P, x) => {
@@ -500,11 +506,30 @@ const S2 = {
     const f = prefixOk(a, out) ?? orderOk(a, out, byIdx)
       ?? (bad ? fail('command issued by a fiber that does not own it', bad)
         : null)
-      ?? issuerStable(a, x, byIdx);
+      ?? issuerStable(a, x, byIdx) ?? entriesCarried(a, byIdx);
     x.firsts.push(firstIssuers(a, byIdx));
     return f;
   },
   start: (a, item) => { a.journalIn = item.journalIn; },
+};
+
+// S2 (issue #48): each issue and sdkIssue within the cut names a cmd entry
+// of journalOut and carries its command (HISTORY.md, Journal entries).
+// Judged after every older check of S2; the first fault in trace order.
+const NO_ENTRY = 'issued command has no cmd entry in the journal';
+const OTHER_CMD = 'issued command differs from its journal entry';
+const entryFault = (byIdx) => (i) => {
+  const c = cmdIn(byIdx, i.idx);
+  if (!c) return NO_ENTRY;
+  return same(c, i.cmd) ? null : OTHER_CMD;
+};
+const byPos = (x, y) => x.pos - y.pos;
+const entriesCarried = (a, byIdx) => {
+  const fault = entryFault(byIdx);
+  const inCut = (i) => i.pos <= a.cut;
+  const faulty = (i) => fault(i) !== null;
+  const bad = [...a.iss, ...a.sdk].filter(inCut).sort(byPos).find(faulty);
+  return bad ? fail(fault(bad), { pos: bad.pos, cmdIdx: bad.idx }) : null;
 };
 
 const byIndex = (e) => [e.idx, e];

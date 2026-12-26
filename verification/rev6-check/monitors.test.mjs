@@ -259,7 +259,7 @@ report(prematureVerdict.got?.msg === 'H0: history does not decode at s',
 // the gate fails too, so the list only shrinks. A declaration's lines run
 // from its `const` to the line before the next top-level declaration.
 const checkedModule = (f) => /^(?:hschema|hmon|hrule)(?:\..+)?\.mjs$/
-  .test(f) || f === 'agreement.test.mjs';
+  .test(f) || f === 'agreement.test.mjs' || f === 's2.sweep.mjs';
 const CHECKER_MODULES = readdirSync(new URL('.', import.meta.url))
   .filter(checkedModule).sort();
 // The older declarations over the limits, by module: each was over them
@@ -271,7 +271,7 @@ const OLDER_MONITORS = `same sortKeys fail def pend classify trackBase
   rerunClaim unjournaled S16f S16c S16bRerun S16b lifeS16b settleS16b
   endS16b signalVerdict reAbortVerdict S21 S22 monitors`;
 const OLDER_PREDICATES = `classify buildIndex matchTurns attemptProjection
-    comparable compareProjections issuedInJournalOrder issueList S2
+    comparable compareProjections issuedInJournalOrder issueList
     definiteMember pendingAt turnTakesItsCause turnsInQueueOrder
     noCauseSkipped sampleIn clockFacts linkCreditedInOrder sleepLinksSum
     P5 withinP6 P7 oneSamplePerTurn releasedAddsNothing
@@ -289,7 +289,7 @@ const OLDER_PREDICATES = `classify buildIndex matchTurns attemptProjection
     childrenOnlyCancelledByCommand liveAtExit outputWaited exitOutput
     refusedIsDefect cancelledExitIsCancellation namesOnlyAbortedUnsettled
     S25 S26 P acrossHistories pairPredicates cancelTags sleepTags
-    programTags attemptTags folding unjudgeable missingFields`;
+    programTags attemptTags folding`;
 const OLDER_PREDICATE_TESTS = `T edit CRASH_PROGRAM FREEZE CALL409
   CANCEL_PROGRAM CANCEL ORDER_PROGRAM DEADLINE_PROGRAM DEADLINE_J REABORT
   RETAINED UNSTARTED SLEEPS CHAIN RACE_SLEEP SUSP KILLED EXIT_RUN EXIT_CALL

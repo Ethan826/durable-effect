@@ -538,16 +538,41 @@ const sameIssuerOnReplay = (first, issues) => firstFailure(issues, (ib) => {
 const noMismatch = (I) => (I.att.end.detail === 'mismatch'
   ? fail('replay issued a command different from the journal\'s') : null);
 
+// S2 (issue #48): a replay "issues the journal's commands or fails with a
+// mismatch". So each issue and sdkIssue up to the cut names a cmd entry of
+// journalOut, and carries that entry's command (HISTORY.md, Journal
+// entries). An attempt that ends in a mismatch is already rejected.
+const ISSUERS = new Set(['issue', 'sdkIssue']);
+const NO_ENTRY = 'issued command has no cmd entry in the journal';
+const OTHER_CMD = 'issued command differs from its journal entry';
+const carriesItsEntry = (I) => (e) => {
+  const entry = I.cmdOf(e.cmdIdx);
+  const detail = { pos: e.pos, t: e.t, cmdIdx: e.cmdIdx };
+  if (!entry) return fail(NO_ENTRY, detail);
+  return same(entry, e.cmd) ? null : fail(OTHER_CMD, detail);
+};
+const isIssuedInCut = (I) => (e) => ISSUERS.has(e.t) && e.pos <= I.cut;
+const issuesMatchJournal = (I) =>
+  firstFailure(I.ev.filter(isIssuedInCut(I)), carriesItsEntry(I));
+
 // Kept per attempt: the first issue of each journal index (issuer and
-// command), for the issuer check on later replays.
+// command), for the issuer check on later replays. The journal check runs
+// only once the issuer check in `across` has passed, so an attempt that
+// also breaks an older check gets that check's message. The summary holds
+// it unrun, and `keep` drops it.
+const attemptS2 = (I) => checks(
+  () => noMismatch(I),
+  () => journalInIsPrefix(I),
+  () => issuedInJournalOrder(I),
+  () => issuerOwnsOp(I));
+const replayS2 = (sums, cur) => firstFailure(sums,
+  (s) => sameIssuerOnReplay(s.first, cur.issues)) ?? cur.journal();
+const summarizeS2 = (I) => ({ issues: issueList(I),
+  journal: () => issuesMatchJournal(I) });
 const S2 = {
-  attempt: (I) => checks(
-    () => noMismatch(I),
-    () => journalInIsPrefix(I),
-    () => issuedInJournalOrder(I),
-    () => issuerOwnsOp(I)),
-  summarize: (I) => ({ issues: issueList(I) }),
-  across: (sums, cur) => firstFailure(sums, (s) => sameIssuerOnReplay(s.first, cur.issues)),
+  attempt: attemptS2,
+  summarize: summarizeS2,
+  across: replayS2,
   keep: (cur) => ({ first: firstIssues(cur.issues) }),
 };
 
@@ -2314,36 +2339,72 @@ export function boundaries(history) {
   return tags;
 }
 
-/** Claims, or parts of claims, that a history in this format cannot decide. */
-export const unjudgeable = [
-  { id: 'S2', reason: 'An `issue` event names a journal index, not the command built, so a mismatch is seen only through end.detail "mismatch"; which command differed is not recorded.' },
-  { id: 'S5', reason: 'Excluded by the step 7 specification (foreign resumes; a turn is atomic in the model).' },
-  { id: 'S6', reason: 'The positive claim (an empty, unawaited state records the blocked violation) is excluded by the step 7 specification. Whether a closure is executing at a trace position needs effect start and settle positions; the predicate uses pending run results instead.' },
-  { id: 'S8.P7', reason: 'The second half (L at least the reading at the operation\'s completion) needs the host reading at completion, which the history lacks. Under its hypothesis it follows from P4.' },
+// The claims the format cannot decide, in two lists so that each meets the
+// house limits. S2 left the list in de-24: an `issue` has carried its
+// command since 18c6ef9, and S2 compares it with the journal.
+const UNJUDGEABLE_FIRST = [
+  { id: 'S5', reason: 'Excluded by the step 7 specification (foreign'
+    + ' resumes; a turn is atomic in the model).' },
+  { id: 'S6', reason: 'The positive claim (an empty, unawaited state'
+    + ' records the blocked violation) is excluded by the step 7'
+    + ' specification. Whether a closure is executing at a trace position'
+    + ' needs effect start and settle positions; the predicate uses pending'
+    + ' run results instead.' },
+  { id: 'S8.P7', reason: 'The second half (L at least the reading at the'
+    + ' operation\'s completion) needs the host reading at completion,'
+    + ' which the history lacks. Under its hypothesis it follows from P4.' },
   { id: 'S8.P3P9', reason: 'Infinite sleeps are outside the grammar.' },
-  { id: 'S14c', reason: 'Excluded by the step 7 specification (Restate retention).' },
-  { id: 'S14e', reason: 'Excluded by the step 7 specification (target deduplication).' },
-  { id: 'S16b', reason: 'The order in which outcomes are returned to the SDK, and whether each success or terminal failure was proposed before the attempt ended, are not recorded; neither is whether a closure started during the freeze (effects have no positions).' },
-  { id: 'S18', reason: 'The positive claim that an Ended cut aborts every executing run is checked only for closures that never settled, since effects have no settle positions.' },
-  { id: 'S19', reason: 'Refusal of a deadline not below the inactivity timeout: the configured timeout and the refusal are not in the history.' },
-  { id: 'S20', reason: 'Gate liveness (the gate never waits forever) and the gate\'s waiting for consumed causes need effect entry positions.' },
-  { id: 'S21', reason: 'Which run\'s retryable failure ended a retried attempt (End has no detail), and whether an escaped compensation failure is included in a cancelled invocation\'s error (Outcome.detail has no fixed form).' },
-  { id: 'S22', reason: 'Restate\'s side of each cut (a kill ending children, suspension keeping them) is a premise, not checked.' },
-  { id: 'S24', reason: 'Excluded by the step 7 specification (admission).' },
-  { id: 'S25', reason: 'The moment the warning becomes due (aborted runs are all that holds the attempt up) needs the full race membership and settle positions; the log when a named run settles is not an event.' },
-  { id: 'S26', reason: 'Timing (one inactivity timeout after the later of the abort and the last visible exchange) needs ticks on abort, delivery and flush events and the configured timeout.' },
+  { id: 'S14c',
+    reason: 'Excluded by the step 7 specification (Restate retention).' },
+  { id: 'S14e', reason: 'Excluded by the step 7 specification (target'
+    + ' deduplication).' },
+  { id: 'S16b', reason: 'The order in which outcomes are returned to the'
+    + ' SDK, and whether each success or terminal failure was proposed'
+    + ' before the attempt ended, are not recorded; neither is whether a'
+    + ' closure started during the freeze (effects have no positions).' },
+  { id: 'S18', reason: 'The positive claim that an Ended cut aborts every'
+    + ' executing run is checked only for closures that never settled,'
+    + ' since effects have no settle positions.' },
 ];
+const UNJUDGEABLE_SECOND = [
+  { id: 'S19', reason: 'Refusal of a deadline not below the inactivity'
+    + ' timeout: the configured timeout and the refusal are not in the'
+    + ' history.' },
+  { id: 'S20', reason: 'Gate liveness (the gate never waits forever) and'
+    + ' the gate\'s waiting for consumed causes need effect entry'
+    + ' positions.' },
+  { id: 'S21', reason: 'Which run\'s retryable failure ended a retried'
+    + ' attempt (End has no detail), and whether an escaped compensation'
+    + ' failure is included in a cancelled invocation\'s error'
+    + ' (Outcome.detail has no fixed form).' },
+  { id: 'S22', reason: 'Restate\'s side of each cut (a kill ending'
+    + ' children, suspension keeping them) is a premise, not checked.' },
+  { id: 'S24', reason: 'Excluded by the step 7 specification (admission).' },
+  { id: 'S25', reason: 'The moment the warning becomes due (aborted runs'
+    + ' are all that holds the attempt up) needs the full race membership'
+    + ' and settle positions; the log when a named run settles is not an'
+    + ' event.' },
+  { id: 'S26', reason: 'Timing (one inactivity timeout after the later of'
+    + ' the abort and the last visible exchange) needs ticks on abort,'
+    + ' delivery and flush events and the configured timeout.' },
+];
+
+/** Claims, or parts of claims, that a history in this format cannot decide. */
+export const unjudgeable = [...UNJUDGEABLE_FIRST, ...UNJUDGEABLE_SECOND];
 
 /** Fields the predicates needed and the format lacks. */
 export const missingFields = [
-  'issue.cmd: the command the executor issued, to name the command that mismatched (S2)',
-  'deadline sleep: the run it belongs to; inferred from journal adjacency (S18, S19)',
-  'effect: trace position or tick of closure entry and settlement (S6, S16b, S20, S22, S25, S26)',
-  'sample: L after it is applied, and each sleep link\'s anchor (P5, P6; bounded from clock reads)',
+  'deadline sleep: the run it belongs to; inferred from journal adjacency'
+    + ' (S18, S19)',
+  'effect: trace position or tick of closure entry and settlement (S6,'
+    + ' S16b, S20, S22, S25, S26)',
+  'sample: L after it is applied, and each sleep link\'s anchor (P5, P6;'
+    + ' bounded from clock reads)',
   'the invocation id (S14b checks one id is shared by every key)',
   'the configured inactivity timeout (S19, S26)',
   'ticks on abort, deliver and issue events (S26)',
-  'end.detail: which run\'s retryable failure ended a retried attempt (S16b, S21)',
+  'end.detail: which run\'s retryable failure ended a retried attempt'
+    + ' (S16b, S21)',
   'a log event when a run named by the first warning settles (S25)',
   'host reading at each operation\'s completion (P7)',
 ];
