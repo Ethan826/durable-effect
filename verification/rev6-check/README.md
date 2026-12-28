@@ -228,6 +228,10 @@ in 3 shards.
 - `random-walks.mjs`, `smallest-witness.mjs`, `replay-path.mjs`: random walks through the
   predicates, the smallest rejected history for one predicate, and replaying a path that
   `tier.mjs` printed.
+- `random.mjs`: the seeded random generator that the sampling tools share. It replaced a faulty
+  generator on 2026-12-28. The faulty generator began to repeat after 12,000 to 15,000 draws, so
+  a run of `random-walks.mjs` with 30,000 walks made only 3,876 different walks. The same run
+  with the new generator makes 29,488 different walks.
 
 ## Self-checks (each shown able to fail)
 
@@ -248,6 +252,7 @@ in 3 shards.
 | A budget stops a run and a resume finishes it | `node budget.test.mjs` | a `budget.mjs` whose timer never fires must fail |
 | One search per class: class rule, shard rule in both modes, each mode's records equal to the programs' own searches, the searches counted where they are made, resume, a stop inside a class | `node quotient.test.mjs` | runs the two controls below and requires exit 1; failed with every program its own class, with members given the representative's `program`, with resume ignoring recorded indices, with a second search per class, with every copied failure emptied, with `workShare` posting one message per member, and with a `representativeOf` that changes its argument in place (`--no-quotient` fails too when it calls the mapping) |
 | The members of a class have equal records | `node quotient.check.mjs quick` (`full` by the owner) | `quick noEntryCheck` fails step 1, `quick wrong-deadline` fails step 2; `quick` failed step 1 with a `record` that added 1 to `leaves` |
+| `tools/random.mjs` repeats at most 20 of its first 100,000 draws, and no script here uses `*` with a number above 2^21, because multiplying a 32-bit seed by such a number can lose the product's low bits | `node random.test.mjs` | failed with the faulty generator that `random.mjs` replaced, which repeated 85,531 of its first 100,000 draws |
 
 `merged.check.mjs` also compares boundary coverage: the tags reached over
 every leaf of the unmerged search against those over every leaf arrival of

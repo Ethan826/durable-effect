@@ -3,9 +3,10 @@
 //   node tools/random-walks.mjs [walks=20000] [statements=3]
 import * as model from "../model.mjs";
 import { predicates } from "../predicates.mjs";
+import { generator } from "./random.mjs";
 const N = Number(process.argv[2] ?? 20000);
 const bounds = { fibers: 2, statements: Number(process.argv[3] ?? 3), ops: 3 };
-let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; };
+const rnd = generator(7);
 const progs = [...model.programs(bounds)];
 const fails = new Map(); let n = 0, errors = 0;
 for (let i = 0; i < N; i++) {

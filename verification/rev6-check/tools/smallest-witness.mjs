@@ -3,9 +3,10 @@
 //   node tools/smallest-witness.mjs <predicateId> [walks=20000]
 import * as model from "../model.mjs";
 import { predicates } from "../predicates.mjs";
+import { generator } from "./random.mjs";
 import { writeFileSync } from "node:fs";
 const want = process.argv[2], N = Number(process.argv[3] ?? 20000);
-let seed = 7; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; };
+const rnd = generator(7);
 const progs = [...model.programs({ fibers: 2, statements: 3, ops: 3 })];
 const pr = predicates.find((p) => p.id === want); let best = null;
 for (let i = 0; i < N; i++) {

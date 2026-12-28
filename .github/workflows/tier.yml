@@ -410,6 +410,8 @@ jobs:
         run: node quotient.test.mjs
       - name: Classes have equal records
         run: node quotient.check.mjs quick
+      - name: Random draws do not repeat
+        run: node random.test.mjs
       - name: State keys
         run: node statekey.check.mjs
       - name: SDK issues

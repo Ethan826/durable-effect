@@ -6,11 +6,12 @@
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import * as model from "../model.mjs";
 import { explore } from "../merged.mjs";
+import { generator } from "./random.mjs";
 const stmts = (ss) => ss.flatMap((s) => [s, ...stmts(s.body ?? []), ...stmts(s.finalizer ?? [])]);
 const hasRun = (p) => p.fibers.some((f) => stmts(f.body).some((s) => s.s === "run"));
 if (isMainThread) {
   const all = [...model.programs({ fibers: 2, statements: 3, ops: 3 })];
-  let seed = 48; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; };
+  const rnd = generator(48);
   const sample = Array.from({ length: Number(process.argv[2] ?? 100) }, () => all[Math.floor(rnd() * all.length)]);
   const W = Number(process.argv[3] ?? 8), cap = Number(process.argv[4] ?? 3e6);
   const parts = await Promise.all(Array.from({ length: W }, (_, i) => new Promise((res, rej) => {
