@@ -1,0 +1,8 @@
+restate-server 1.8.1; sdk 1.18.4; node v26.6.0
+PASS ServiceControl: expected once; finished 5 of 5; step runs 1 1 1 1 1
+PASS ServicePatched: expected again; finished 0 of 5; step runs 3 3 3 3 3
+PASS HandlerPatched: expected once; finished 5 of 5; step runs 1 1 1 1 1
+PASS HandlerShort: expected again; finished 0 of 5; step runs 3 3 3 4 3
+PASS InflightControl: expected once; finished 5 of 5; step runs 1 1 1 1 1
+PASS InflightService: expected again; finished 0 of 5; step runs 3 3 3 3 3
+PASS InflightHandler: expected once; finished 5 of 5; step runs 1 1 1 1 1
