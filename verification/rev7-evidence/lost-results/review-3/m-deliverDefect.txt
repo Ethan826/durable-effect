@@ -1,0 +1,26 @@
+mutant=deliverDefect op=seq,shared 274.8s {"programs":490,"histories":1188773,"capped":14,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 55470
+     seq noop noop ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop fail ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop step ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop nest ensuring  <= CANCEL, a=lost, fin=ok
+     seq fail noop ensuring  <= CANCEL, a=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 117742
+     seq fail noop catchCause  <= a=lost
+     seq fail fail catchCause  <= a=lost
+     seq fail step catchCause  <= a=lost
+     seq fail nest catchCause  <= a=lost
+     seq fail plain catchCause  <= a=lost
+-- P4 VIOLATED: 1580356
+     seq plain noop none  <= a=lost
+     seq plain fail none  <= a=lost
+     seq plain step none  <= a=lost
+     seq plain nest none  <= a=lost
+     seq plain plain none  <= a=lost
+-- P6 VIOLATED: 754072
+     seq plain noop ensuring  <= a=lost, fin=ok
+     seq plain fail ensuring  <= a=lost, fin=ok
+     seq plain step ensuring  <= a=lost, fin=ok
+     seq plain nest ensuring  <= a=lost, fin=ok
+     seq plain plain ensuring  <= a=lost, fin=ok
+exit 0

@@ -1,0 +1,36 @@
+rec=literal mutant=none b2=consume op=all ops {"programs":4320,"histories":189709,"N4":0,"stuck":0,"converse":8327,"doubleF":488,"silent":3677,"N5":43703,"strandedRecoverable":11085}
+-- N5
+   all(a,b)  <= a=ok, b=lost 
+   all(a,b)  <= b=ok, a=lost 
+   race(a,b)  <= a=ok, b=lost 
+   race(a,b)  <= b=ok, a=lost 
+   all(a,b)  <= a=lost, b=lost 
+   all(a,b)  <= a=fail, b=lost 
+-- converse
+   race(a,b)  <= a=ok, b=lost set=b
+   race(a,b)  <= b=ok, a=lost set=a
+   all(a,b)  <= a=fail, b=lost set=b
+   all(a,b)  <= b=fail, a=lost set=a
+   seq(a,b)  <= CANCEL, a=lost set=a
+   all(a,b)  <= a=ok, CANCEL, b=lost set=b
+-- silent
+   all(a,b)  <= CANCEL, a=ok, b=lost lost, told to nobody: b
+   all(a,b)  <= CANCEL, b=ok, a=lost lost, told to nobody: a
+   ens(a,b)  <= CANCEL, b=ok, a=lost lost, told to nobody: a
+   race(a,b)  <= CANCEL, a=ok, b=lost lost, told to nobody: b
+   race(a,b)  <= CANCEL, b=ok, a=lost lost, told to nobody: a
+   all(a,b)  <= CANCEL, a=fail, b=lost lost, told to nobody: b
+-- strandedRecoverable
+   rec(race(a,b),ok)  <= a=lost, b=ok set=a
+   rec(race(a,b),ok)  <= a=ok, b=lost set=b
+   rec(race(a,b),ok)  <= b=lost, a=ok set=b
+   rec(race(a,b),ok)  <= b=ok, a=lost set=a
+   rec(all(a,b),ok)  <= a=lost, b=lost set=b
+   rec(all(a,b),ok)  <= a=fail, b=lost set=b
+-- doubleF
+   rec(shared(rec(S,ok),S),ok)  <= a=lost pauses=false
+   shared(rec(S,ok),rec(S,ok))  <= a=lost pauses=false
+   rec(shared(S,unint(rec(S,ok))),ok)  <= a=lost pauses=false
+   catch(shared(rec(S,ok),rec(S,ok)))  <= a=lost pauses=false
+   unint(shared(rec(S,ok),rec(S,ok)))  <= a=lost pauses=false
+   rec(shared(rec(S,ok),unint(S)),ok)  <= a=lost pauses=false

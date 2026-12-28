@@ -1,0 +1,4 @@
+F1 {"status":"ok"} called equivalent: true
+F2 plain refund                         refund finished: true interrupted/failed
+F2 refund with timeout                  refund finished: true interrupted/failed
+F2 every live fiber interrupted, refund with timeout, finished: false

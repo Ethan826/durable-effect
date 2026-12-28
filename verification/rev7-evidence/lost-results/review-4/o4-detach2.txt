@@ -1,0 +1,25 @@
+mutant=none op=detach2 41.4s {"programs":320,"histories":314829,"capped":29,"long":0,"stuck":5690,"loops":0,"heldCancels":105579}
+-- HANG nothing pending, no violation, exit held: 5690
+     detach2 noop never none  <= a=ok, b=lost, w=ok
+     detach2 noop never none  <= b=lost, w=ok, a=ok
+     detach2 noop never none  <= b=lost, a=ok, w=ok
+     detach2 fail never none  <= a=ok, b=lost, w=ok
+     detach2 fail never none  <= b=lost, w=ok, a=ok
+-- INFO a run with a recovery is still awaited when closing begins, invocation completes: 10611
+     detach2 noop noop none  <= w=ok
+     detach2 noop fail none  <= w=ok
+     detach2 noop step none  <= w=ok
+     detach2 noop nest none  <= w=ok
+     detach2 fail noop none  <= w=ok
+-- INFO recovery failed, root SUCCEEDS: 127552
+     detach2 noop fail none  <= b=lost, w=ok
+     detach2 fail noop none  <= a=lost, w=ok
+     detach2 fail fail none  <= a=lost, w=ok
+     detach2 fail fail none  <= b=lost, w=ok
+     detach2 fail step none  <= a=lost, w=ok
+-- P5b stopped by another run's violation: 151723
+     detach2 plain step none  <= b=lost, a=lost
+     detach2 plain nest none  <= b=lost, a=lost
+     detach2 step plain none  <= a=lost, b=lost
+     detach2 nest plain none  <= a=lost, b=lost
+     detach2 plain step unint  <= b=lost, a=lost

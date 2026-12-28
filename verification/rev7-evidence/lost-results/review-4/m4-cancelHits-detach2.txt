@@ -1,0 +1,43 @@
+mutant=cancelHits op=detach2 11.9s {"programs":320,"histories":170736,"capped":66,"long":0,"stuck":5286,"loops":0,"heldCancels":47872}
+-- C30 VIOLATED: 4649
+     detach2 noop tstep none  <= b=lost, w=ok, CANCEL
+     detach2 fail tstep none  <= b=lost, w=ok, CANCEL
+     detach2 step tstep none  <= b=lost, w=ok, CANCEL
+     detach2 tstep noop none  <= a=lost, w=ok, CANCEL
+     detach2 tstep fail none  <= a=lost, w=ok, CANCEL
+-- HANG nothing pending, no violation, exit held: 5286
+     detach2 noop never none  <= a=ok, b=lost, w=ok
+     detach2 noop never none  <= b=lost, w=ok, a=ok
+     detach2 noop never none  <= b=lost, a=ok, w=ok
+     detach2 fail never none  <= a=ok, b=lost, w=ok
+     detach2 fail never none  <= b=lost, w=ok, a=ok
+-- INFO a run with a recovery is still awaited when closing begins, invocation completes: 7204
+     detach2 noop noop none  <= w=ok
+     detach2 noop fail none  <= w=ok
+     detach2 noop step none  <= w=ok
+     detach2 noop nest none  <= w=ok
+     detach2 fail noop none  <= w=ok
+-- INFO lost, delivered to nobody, invocation completes: 1560
+     detach2 noop step none  <= b=lost, w=ok, CANCEL, a=lost, b.r1=ok
+     detach2 noop nest none  <= b=lost, w=ok, CANCEL, a=lost, b.r1=ok
+     detach2 fail step none  <= b=lost, w=ok, CANCEL, a=lost, b.r1=ok
+     detach2 fail nest none  <= b=lost, w=ok, CANCEL, a=lost, b.r1=ok
+     detach2 step noop none  <= a=lost, w=ok, CANCEL, b=lost, a.r1=ok
+-- INFO recovery failed, root SUCCEEDS: 63834
+     detach2 noop fail none  <= b=lost, w=ok
+     detach2 fail noop none  <= a=lost, w=ok
+     detach2 fail fail none  <= a=lost, w=ok
+     detach2 fail fail none  <= b=lost, w=ok
+     detach2 fail step none  <= a=lost, w=ok
+-- P5b stopped by another run's violation: 76014
+     detach2 plain step none  <= b=lost, a=lost
+     detach2 plain nest none  <= b=lost, a=lost
+     detach2 step plain none  <= a=lost, b=lost
+     detach2 nest plain none  <= a=lost, b=lost
+     detach2 plain step unint  <= b=lost, a=lost
+-- P5b stopped by the root's exit (invocation COMPLETES): 2069
+     detach2 noop tstep none  <= b=lost, w=ok, CANCEL
+     detach2 fail tstep none  <= b=lost, w=ok, CANCEL
+     detach2 step tstep none  <= b=lost, w=ok, CANCEL
+     detach2 tstep noop none  <= a=lost, w=ok, CANCEL
+     detach2 tstep fail none  <= a=lost, w=ok, CANCEL

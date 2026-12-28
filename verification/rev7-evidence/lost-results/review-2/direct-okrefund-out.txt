@@ -1,0 +1,18 @@
+rec=literal mutant=none b2=deliver op=all ops {"programs":20,"histories":2031,"N4":0,"stuck":0,"converse":0,"doubleF":16,"silent":108,"N5":0,"strandedRecoverable":143}
+-- strandedRecoverable
+   shared(rec(S,refund),rec(S,refund))  <= CANCEL, a=lost set=a
+   race(rec(a,refund),rec(b,refund))  <= a=lost, b=ok, f1=ok set=a
+   race(rec(a,refund),rec(b,refund))  <= b=lost, a=ok, f1=ok set=b
+   all(rec(a,refund),rec(b,refund))  <= a=lost, b=fail, f1=ok set=a
+   all(rec(a,refund),rec(b,refund))  <= b=lost, a=fail, f1=ok set=b
+   seq(rec(a,refund),rec(b,refund))  <= a=lost, CANCEL, f1=ok set=a
+-- silent
+rec=fixed mutant=none b2=deliver op=all ops {"programs":20,"histories":1977,"N4":0,"stuck":0,"converse":0,"doubleF":0,"silent":108,"N5":0,"strandedRecoverable":1}
+-- silent
+   race(rec(a,refund),rec(b,refund))  <= a=ok, b=lost lost, told to nobody: b
+   race(rec(a,refund),rec(b,refund))  <= b=ok, a=lost lost, told to nobody: a
+   all(rec(a,refund),rec(b,refund))  <= a=fail, b=lost lost, told to nobody: b
+   all(rec(a,refund),rec(b,refund))  <= b=fail, a=lost lost, told to nobody: a
+   seq(rec(a,refund),rec(b,refund))  <= CANCEL, a=lost lost, told to nobody: a
+   all(rec(a,refund),rec(b,refund))  <= a=ok, CANCEL, b=lost lost, told to nobody: b
+-- strandedRecoverable

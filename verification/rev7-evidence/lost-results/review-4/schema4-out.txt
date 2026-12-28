@@ -1,0 +1,71 @@
+schema                               literal   generous  A3 failures on 300 seeded values
+tagged                               ok        ok        0/300
+TaggedUnion()                        ok        ok        0/300
+NullOr(String)                       ok        ok        0/300
+NullOr(Number)                       REFUSED   ok        0/300
+NullOr(tagged union)                 REFUSED   ok        0/300
+Union[Union[A,B],C] tagged           REFUSED   ok        0/300
+UndefinedOr(Int)                     ok        ok        0/300
+NullishOr(Int)                       REFUSED   REFUSED   99/300
+{a: optional(Int)}                   ok        ok        0/300
+{a: optionalKey(Int)}                ok        ok        0/300
+{a: optional(NullOr)}                REFUSED   REFUSED   73/300
+{a: optionalKey(NullOr)}             ok        ok        0/300
+Literals                             ok        ok        0/300
+Union[String,Int]                    ok        ok        0/300
+Union[String,Number]                 REFUSED   REFUSED   3/300
+Union[Literals,String]               REFUSED   REFUSED   0/300
+kinds: Literals vs Literal           REFUSED   ok        0/300
+same tag, 2nd literal key            ok        ok        0/300
+TaggedClass union                    ok        ok        0/300
+NullOr(Class)                        REFUSED   ok        0/300
+Union[Class,TaggedError]             REFUSED   REFUSED   0/300
+recursive tagged                     ok        ok        0/300
+NullOr(recursive)                    ok        ok        0/300
+Option(Int)                          ok        ok        0/300
+NullOr(Option(Int))                  REFUSED   ok        0/300
+Result                               ok        ok        0/300
+Exit                                 ok        ok        0/300
+Duration                             ok        ok        0/300
+Json                                 ok        ok        0/300
+NullOr(Unknown)                      REFUSED   REFUSED   0/300
+DateTimeUtc|null                     ok        ok        0/300
+Array(tagged)                        ok        ok        0/300
+Record(NullOr)                       ok        ok        0/300
+templates a-/b-                      REFUSED   REFUSED   0/300
+optional tag                         REFUSED   REFUSED   0/300
+[Lit a,..]|[Lit b,..] tuples         REFUSED   REFUSED   0/300
+BigInt|null                          ok        ok        0/300
+Literal(1n)|Literal('1')             REFUSED   REFUSED   141/300
+refinement on union                  ok        ok        0/300
+UNSAFE status lit                    REFUSED   REFUSED   0/300
+UNSAFE in array                      REFUSED   REFUSED   0/300
+UNSAFE in record                     REFUSED   REFUSED   216/300
+UNSAFE string-encoded struct first   ok        ok        141/300
+type overlap, no loss (Money)        REFUSED   REFUSED   0/300
+UNSAFE same, inside a Set            ok        ok        63/300
+UNSAFE same, inside Option           ok        ok        0/300
+
+run time, value {"status":"ok","chargeId":"ch_1"}
+status lit                       LOST(per-member) {"status":"ok"}
+string-encoded struct first      LOST(per-member) "ok"
+same, reversed                   SAVED {"status":"ok","chargeId":"ch_1"}
+in Set                           SAVED (container: check undefined) ["ok"]
+in Option                        LOST(per-member) {"_tag":"Some","value":"ok"}
+Money 5                          SAVED "5"
+struct, undeclared property       SAVED {"status":"ok"}
+
+A6c alone (300 seeded values): failures by the union's own equivalence | by the per-member check
+string-encoded first         A6b: ACCEPTED  0 | 141
+same in Set                  A6b: ACCEPTED  63 | 0
+same in Map value            A6b: ACCEPTED  0 | 0
+same in Option               A6b: ACCEPTED  0 | 0
+literal, string-encoded      A6b: ACCEPTED  0 | 0
+literal, in Set              A6b: ACCEPTED  0 | 0
+literal, in Map value        A6b: ACCEPTED  0 | 0
+run time, literal, direct: LOST(per-member) "ok"
+run time, literal, in Set: SAVED (container: check undefined) ["ok"]
+run time, literal, in Map: SAVED (container: check undefined) [["a","ok"]]
+decoded Set: [ { status: 'ok' } ]
+
+literal reading on S.Number alone and in a struct: 1 1 | generous: 0 | encoded form of Number: Union Number,Union

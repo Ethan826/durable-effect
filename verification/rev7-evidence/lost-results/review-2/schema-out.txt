@@ -1,0 +1,120 @@
+effect 4.1.5
+Date                                         J: LOST decode throws: Expected a valid Date
+                                             C: SAVED          {"x":"1970-01-01T00:00:00.000Z"}
+Date invalid                                 J: LOST encode throws: Expected a valid Date
+                                             C: LOST encode throws: Expected a valid Date
+DateFromString                               J: SAVED          {"x":"1970-01-01T00:00:00.005Z"}
+                                             C: SAVED          {"x":"1970-01-01T00:00:00.005Z"}
+DateTimeUtc                                  J: LOST decode throws: Expected DateTime.Utc
+                                             C: SAVED          {"x":"1970-01-01T00:00:00.005Z"}
+Duration                                     J: LOST decode throws: Expected Duration
+                                             C: SAVED          {"x":{"_tag":"Millis","value":1500}}
+Duration sub-ms                              J: LOST decode throws: Expected Duration
+                                             C: SAVED          {"x":{"_tag":"Nanos","value":"1500"}}
+BigDecimal 1.10                              J: LOST decode throws: Expected BigDecimal
+                                             C: SAVED *silent* {"x":"1.1"}  back={"x":{"_id":"BigDecimal","value":"11","scale":1}}
+BigInt                                       J: LOST encode throws: Do not know how to serialize a BigInt
+                                             C: SAVED          {"x":"12"}
+Number NaN                                   J: LOST decode throws: Expected number
+                                             C: SAVED          {"x":"NaN"}
+Number Infinity                              J: LOST decode throws: Expected number
+                                             C: SAVED          {"x":"Infinity"}
+Number -0                                    J: SAVED *silent* {"x":0}  back={"x":0}
+                                             C: SAVED *silent* {"x":0}  back={"x":0}
+optionalKey absent                           J: SAVED          {}
+                                             C: SAVED          {}
+optional, key present undefined              J: LOST compare  {}
+                                             C: SAVED          {"x":null}
+optional absent                              J: SAVED          {}
+                                             C: SAVED          {}
+UndefinedOr required, undefined              J: LOST decode throws: Missing key
+                                             C: SAVED          {"x":null}
+top-level UndefinedOr undefined              J: LOST encode gives undefined
+                                             C: SAVED          null
+NullOr null                                  J: SAVED          {"x":null}
+                                             C: SAVED          {"x":null}
+Array holding undefined                      J: LOST decode throws: Expected number | undefined
+                                             C: SAVED          [1,null]
+Option some                                  J: LOST decode throws: Expected Option
+                                             C: SAVED          {"x":{"_tag":"Some","value":1}}
+Option none                                  J: LOST decode throws: Expected Option
+                                             C: SAVED          {"x":{"_tag":"None"}}
+Option some(undefined)                       J: LOST decode throws: Expected Option
+                                             C: SAVED          {"x":{"_tag":"Some","value":null}}
+Redacted                                     J: LOST decode throws: Expected Redacted
+                                             C: SAVED          {"x":"k"}
+Class instance                               J: SAVED          {"id":"a","amount":1}
+                                             C: SAVED          {"id":"a","amount":1}
+Class, plain object literal (type-checks)    J: LOST encode throws: Expected Charge
+                                             C: LOST encode throws: Expected Charge
+Struct given subclass instance w/ methods    J: SAVED *silent* {"cents":5}  back={"cents":5}
+                                             C: SAVED *silent* {"cents":5}  back={"cents":5}
+Struct with excess key                       J: SAVED *silent* {"x":1}  back={"x":1}
+                                             C: SAVED *silent* {"x":1}  back={"x":1}
+nested excess key                            J: SAVED *silent* {"x":{"a":1}}  back={"x":{"a":1}}
+                                             C: SAVED *silent* {"x":{"a":1}}  back={"x":{"a":1}}
+Unknown: Date                                J: LOST compare  {"x":"1970-01-01T00:00:00.000Z"}
+                                             C: LOST encode throws: Expected JSON value
+Unknown: {a:undefined}                       J: LOST compare  {"x":{"b":1}}
+                                             C: LOST encode throws: Expected JSON value
+Unknown: plain                               J: SAVED          {"x":{"b":[1,"s",null]}}
+                                             C: SAVED          {"x":{"b":[1,"s",null]}}
+Any: class instance                          J: LOST compare  {"x":{"cents":5}}
+                                             C: LOST compare  {"x":{"cents":5}}
+Json                                         J: SAVED          {"x":{"a":[1]}}
+                                             C: SAVED          {"x":{"a":[1]}}
+Json: {a:undefined}                          J: LOST encode throws: Expected JSON value
+                                             C: LOST encode throws: Expected JSON value
+withDecodingDefault, value = default         J: SAVED          {"x":"d"}
+                                             C: SAVED          {"x":"d"}
+withDecodingDefault, other                   J: SAVED          {"x":"e"}
+                                             C: SAVED          {"x":"e"}
+default, omitted on encode                   J: LOST compare  {}
+                                             C: LOST compare  {}
+Trimmed transform ' a '                      J: LOST encode throws: Expected a string with no leading or trailing whitespace
+                                             C: LOST encode throws: Expected a string with no leading or trailing whitespace
+NumberFromString                             J: SAVED          {"x":"0.30000000000000004"}
+                                             C: SAVED          {"x":"0.30000000000000004"}
+lone surrogate                               J: SAVED          {"x":"\ud800"}
+                                             C: SAVED          {"x":"\ud800"}
+Uint8Array                                   J: LOST decode throws: Expected Uint8Array
+                                             C: SAVED          {"x":"AQI="}
+Map                                          J: LOST decode throws: Expected ReadonlyMap
+                                             C: SAVED          {"x":[["a",1]]}
+Set                                          J: LOST decode throws: Expected ReadonlySet
+                                             C: SAVED          {"x":[1]}
+HashMap                                      J: LOST decode throws: Expected HashMap
+                                             C: SAVED          {"x":[["a",1]]}
+Chunk                                        J: LOST decode throws: Expected Chunk
+                                             C: SAVED          {"x":[1]}
+Error, plain                                 J: LOST encode throws: Cannot read properties of undefined (reading 'encoding')
+                                             C: toCodecJson threw
+Error with extra field                       J: LOST encode throws: Cannot read properties of undefined (reading 'encoding')
+                                             C: toCodecJson threw
+Defect                                       J: SAVED          {"x":{"name":"Error","message":"boom"}}
+                                             C: SAVED          {"x":{"name":"Error","message":"boom"}}
+Symbol key ignored                           J: SAVED *silent* {"x":1}  back={"x":1}
+                                             C: SAVED *silent* {"x":1}  back={"x":1}
+Record __proto__                             J: SAVED          {"__proto__":1,"a":2}
+                                             C: SAVED          {"__proto__":1,"a":2}
+Record undefined value                       J: LOST compare  {}
+                                             C: SAVED          {"a":null}
+Union overlapping structs                    J: SAVED *silent* {"a":1}  back={"a":1}
+                                             C: SAVED *silent* {"a":1}  back={"a":1}
+TaggedError instance                         J: SAVED          {"_tag":"Dec","code":"51"}
+                                             C: SAVED          {"_tag":"Dec","code":"51"}
+overrideToEquivalence always true            J: SAVED *silent* 5  back=6
+                                             C: SAVED *silent* 5  back=6
+async decode                                 SCHEMA ERROR SchemaGetter.transformOrFail is not a function
+Union, declared field b, second member       J: SAVED *silent* {"status":"ok"}  back={"status":"ok"}
+                                             C: SAVED *silent* {"status":"ok"}  back={"status":"ok"}
+Union with array members                     J: SAVED *silent* {}  back={}
+                                             C: SAVED *silent* {}  back={}
+Unknown, hashed then mutated                 J: LOST compare  {"x":{"a":2}}
+                                             C: LOST compare  {"x":{"a":2}}
+Date, hashed then mutated                    J: LOST decode throws: Expected a valid Date
+                                             C: SAVED          {"x":"1970-01-01T00:00:00.002Z"}
+Unknown cyclic                               J: LOST encode throws: Converting circular structure to JSON
+                                             C: LOST encode throws: Expected JSON value
+getter that changes                          J: LOST compare  {"x":0}
+                                             C: LOST compare  {"x":2}

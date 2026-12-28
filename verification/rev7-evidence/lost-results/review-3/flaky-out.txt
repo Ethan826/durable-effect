@@ -1,0 +1,6 @@
+Union[String, Number]                                      accepted 20 of 40 builds
+Union[Date, String]                                        accepted 0 of 40 builds
+Union[BigInt, String]                                      accepted 0 of 40 builds
+Union[String, Int]                                         accepted 40 of 40 builds
+Union[{status: Literal ok}, {status: String, chargeId}]    accepted 40 of 40 builds
+run time: {"status":"ok","chargeId":"ch_1"} comes back as {"status":"ok"} | union equivalence says true | per member that accepts it: true,false

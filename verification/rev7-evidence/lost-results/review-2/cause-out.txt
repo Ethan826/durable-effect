@@ -1,0 +1,21 @@
+all[a,b] concurrent, both lost                     delivered=[a] dropped=[b] causeSeen=[Die:a] f(a) root=SUCCESS "recovered"
+all[recover a, recover b], both lost               delivered=[a,b] dropped=[] causeSeen=[Die:a | Die:b] f(a ; b) root=SUCCESS ["recovered","recovered"]
+all, a lost, b in flight (ok later)                delivered=[a] dropped=[b] causeSeen=[Die:a] f(a) root=SUCCESS "recovered"
+all, uninterruptible siblings, both lost           delivered=[a,b] dropped=[] causeSeen=[Die:a + Die:b] f(a,b) root=SUCCESS "recovered"
+all, a typed fail, b uninterruptible lost          delivered=[a,b] dropped=[] causeSeen=[Die:typed + Die:b] f() root=Die:typed + Die:b
+race, a lost, b ok                                 delivered=[a,b] dropped=[] causeSeen=[] f() root=SUCCESS "b"
+race, a lost, b typed fail                         delivered=[a,b] dropped=[] causeSeen=[Die:a + Die:typed] f() root=Die:a + Die:typed
+race, both lost                                    delivered=[a,b] dropped=[] causeSeen=[Die:a + Die:b] f(a,b) root=SUCCESS "recovered"
+raceFirst, uninterruptible both lost               delivered=[a,b] dropped=[] causeSeen=[Die:a] f(a) root=SUCCESS "recovered"
+body fails typed, finalizer lost                   delivered=[a] dropped=[] causeSeen=[Die:declined + Die:a] f() root=Die:declined + Die:a
+body lost, finalizer lost                          delivered=[a,b] dropped=[] causeSeen=[Die:a + Die:b] f(a,b) root=SUCCESS "recovered"
+acquireRelease, cancel during acquire              delivered=[a] dropped=[] causeSeen=[] f() root=Die:a + Interrupt:
+recover(uninterruptible run), cancel first         delivered=[a] dropped=[] causeSeen=[] f() root=Die:a + Interrupt:
+uninterruptible(recover run), cancel first         delivered=[a] dropped=[] causeSeen=[Die:a] f(a) root=Interrupt:
+cancel while f's refund runs                       delivered=[a] dropped=[refund] causeSeen=[Die:a] f(a) root=Interrupt:
+nested: refund in f is lost too                    delivered=[a,refund] dropped=[] causeSeen=[Die:a | Die:refund] f(a ; refund) root=SUCCESS "recovered"
+fork, joined by two recoverers                     delivered=[a] dropped=[] causeSeen=[Die:a | Die:a] f(a ; a) root=SUCCESS ["recovered","recovered"]
+Effect.cached charge, two recoverers               delivered=[a] dropped=[] causeSeen=[Die:a | Die:a] f(a ; a) root=SUCCESS ["recovered","recovered"]
+fork not joined, lost                              delivered=[a,b] dropped=[] causeSeen=[] f() root=SUCCESS "b"
+joinAll of two                                     delivered=[a,b,d] dropped=[] causeSeen=[Die:a] f(a) root=SUCCESS "recovered"
+timeoutOption-like race, lost result queued behind delivered=[t] dropped=[a] causeSeen=[] f() root=SUCCESS "t"

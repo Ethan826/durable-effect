@@ -1,0 +1,38 @@
+mutant=none op=detach 75.1s {"programs":245,"histories":800386,"capped":8,"long":0,"stuck":0,"loops":0}
+-- INFO defect without a lost-result violation: 104590
+     detach step noop none  <= a=lost, b=ok
+     detach step fail none  <= a=lost, b=ok
+     detach step step none  <= a=lost, b=ok
+     detach step nest none  <= a=lost, b=ok
+     detach nest noop none  <= a=lost, b=ok
+-- INFO lost, delivered to nobody, invocation completes: 875
+     detach noop noop ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop fail ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop step ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop nest ensuring  <= CANCEL, b=lost, fin=ok
+     detach fail noop ensuring  <= CANCEL, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 111736
+     detach noop fail catchCause  <= b=lost
+     detach fail noop none  <= a=lost, b=ok
+     detach fail fail none  <= a=lost, b=ok
+     detach fail fail catchCause  <= b=lost
+     detach fail step none  <= a=lost, b=ok
+-- P5b stopped by another run's violation: 504707
+     detach plain step none  <= b=lost, a=lost
+     detach plain nest none  <= b=lost, a=lost
+     detach step plain none  <= a=lost, b=lost
+     detach nest plain none  <= a=lost, b=lost
+     detach plain step unint  <= b=lost, a=lost
+-- P5b stopped by the root's exit (invocation COMPLETES): 16289
+     detach tstep noop none  <= a=lost, b=ok
+     detach tstep fail none  <= a=lost, b=ok
+     detach tstep step none  <= a=lost, b=ok
+     detach tstep nest none  <= a=lost, b=ok
+     detach tstep plain none  <= a=lost, b=ok
+-- P5b stopped by the root's exit (invocation is a defect): 148427
+     detach step noop none  <= a=lost, b=ok
+     detach step fail none  <= a=lost, b=ok
+     detach step step none  <= a=lost, b=ok
+     detach step nest none  <= a=lost, b=ok
+     detach nest noop none  <= a=lost, b=ok
+exit 0

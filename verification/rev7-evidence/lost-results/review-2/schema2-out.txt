@@ -1,0 +1,16 @@
+ErrorInstance                            SAVED {"message":"boom","name":"Error"} | back keys stack,message
+ErrorInstance + chargeId                 LOST compare {"message":"boom","name":"Error"} | back keys stack,message
+Defect + chargeId                        LOST compare {"name":"Error","message":"boom"} | back keys stack,message
+Defect, TypeError with cause             SAVED {"name":"TypeError","message":"t","cause":{"name":"Error","message":"c"}} | back keys stack,message,cause,name
+Defect, plain object                     SAVED {"a":1} | back keys a
+async decode, every value                LOST throws Sync adapter can only throw schema errors
+Uint8Array view                          SAVED "AgM=" | back keys 0,1
+Buffer in Uint8Array                     SAVED "AQI=" | back keys 0,1
+BigDecimal                               SAVED "100" | back keys value,scale,normalized
+Map key order / dup by value             SAVED [[{"a":1},1],[{"a":1},2]] | back keys 
+Set of equal structs                     SAVED [{"a":1},{"a":1}] | back keys 
+Unknown field hashed, then mutated       LOST compare {"meta":{"a":2}} | back keys meta
+control: same value never hashed         SAVED {"meta":{"a":2}} | back keys meta
+union, 2nd member                        SAVED {"status":"ok"} | back keys status
+union, longer member first               SAVED {"status":"ok","chargeId":"ch_1"} | back keys status,chargeId
+arbitrary not run true false

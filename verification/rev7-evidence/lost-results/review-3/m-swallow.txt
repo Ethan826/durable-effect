@@ -1,0 +1,20 @@
+mutant=swallow op=seq,shared 210.5s {"programs":490,"histories":1155950,"capped":13,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 47121
+     seq noop noop ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop fail ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop step ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop nest ensuring  <= CANCEL, a=lost, fin=ok
+     seq fail noop ensuring  <= CANCEL, a=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 205095
+     seq fail noop catchCause  <= a=lost
+     seq fail fail catchCause  <= a=lost
+     seq fail step catchCause  <= a=lost
+     seq fail nest catchCause  <= a=lost
+     seq fail plain catchCause  <= a=lost
+-- P4 VIOLATED: 1358460
+     seq plain noop none  <= a=lost, b=ok
+     seq plain fail none  <= a=lost, b=ok
+     seq plain step none  <= a=lost, b=ok
+     seq plain nest none  <= a=lost, b=ok
+     seq noop plain none  <= a=ok, b=lost
+exit 0

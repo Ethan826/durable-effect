@@ -1,0 +1,25 @@
+mutant=none op=all 29.4s {"programs":320,"histories":118798,"capped":24,"long":0,"stuck":490,"loops":0,"heldCancels":0}
+-- HANG nothing pending, no violation: 490
+     all noop never none  <= b=lost, CANCEL, a=lost
+     all fail never none  <= b=lost, CANCEL, a=lost
+     all step never none  <= b=lost, CANCEL, a=lost
+     all nest never none  <= b=lost, CANCEL, a=lost
+     all never noop none  <= a=lost, CANCEL, b=lost
+-- INFO lost, delivered to nobody, invocation completes: 14896
+     all noop noop ensuring  <= CANCEL, a=lost, fin=ok
+     all noop noop ensuring  <= CANCEL, b=lost, fin=ok
+     all noop fail ensuring  <= b=lost, a=lost, fin=ok
+     all noop fail ensuring  <= CANCEL, a=lost, fin=ok
+     all noop fail ensuring  <= CANCEL, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 9528
+     all noop fail catchCause  <= b=lost
+     all fail noop catchCause  <= a=lost
+     all fail fail catchCause  <= a=lost
+     all fail fail catchCause  <= b=lost
+     all fail step catchCause  <= a=lost
+-- P5b stopped by another run's violation: 55800
+     all noop never none  <= a=ok, b=lost
+     all noop never none  <= b=lost, a=ok
+     all fail never none  <= a=ok, b=lost
+     all fail never none  <= b=lost, a=ok
+     all step never none  <= a=ok, b=lost

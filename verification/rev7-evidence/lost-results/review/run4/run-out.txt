@@ -1,0 +1,18 @@
+
+== after 25 s
+metaNumber         attempts=2 exec={"charge":2} got= done=false :: paused   
+metaString         attempts=1 exec={"charge":1} got=terminal done=false :: completed success  
+resume lostPause: 400 {"message":"The request field 'invocation_id' is invalid. Reason: bad format","restate_code":null}
+
+== lostPause after resume
+lostPause          attempts=0 exec={} got= done=false :: ?   
+cancel lostPause: 400 {"message":"The request field 'invocation_id' is invalid. Reason: bad format","restate_code":null}
+
+== lostPause after cancel
+lostPause          attempts=0 exec={} got= done=false :: ?   
+resume fixNoFinalizer: 400 {"message":"The request field 'invocation_id' is invalid. Reason: bad format","restate_code":null}
+resume fixFinalizer: 400 {"message":"The request field 'invocation_id' is invalid. Reason: bad format","restate_code":null}
+kill lostPause: 400 {"message":"The request field 'invocation_id' is invalid. Reason: bad format","restate_code":null}
+
+== lostPause after kill
+lostPause          attempts=0 exec={} got= done=false :: ?   

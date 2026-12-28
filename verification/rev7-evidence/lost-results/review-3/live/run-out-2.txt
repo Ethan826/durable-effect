@@ -1,0 +1,22 @@
+register 20982 201
+
+== deployment 1, no onResultLost, after its retries
+ackWait      attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+noAck        attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+noWait       attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+abort        attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+cancelCall   attempts v1=5 v2=0 exec={"charge":1,"callee":1} got= :: paused   
+fingerprint  attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+retryPoll    attempts v1=5 v2=0 exec={"charge":1,"ship":5} got= :: paused   
+retryGate    attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+register 20984 201
+
+== resumed on deployment 2, which adds onResultLost
+ackWait      attempts v1=5 v2=1 exec={"charge":1,"ship":1,"refund":1} got=value:shipped :: completed success  
+noAck        attempts v1=5 v2=1 exec={"charge":1,"ship":1,"refund":1} got=value:shipped :: completed success  
+noWait       attempts v1=5 v2=1 exec={"charge":1,"ship":2,"refund":1} got=value:shipped :: completed success  
+abort        attempts v1=5 v2=1 exec={"charge":1,"ship":1,"refund":1} got=failure:aborted by the executor; effect unknown :: completed success  
+cancelCall   attempts v1=5 v2=5 exec={"charge":1,"callee":1} got= :: paused   
+fingerprint  attempts v1=5 v2=5 exec={"charge":1,"ship":1} got= :: paused   
+retryPoll    attempts v1=5 v2=5 exec={"charge":1,"ship":10,"refund":1} got= :: paused   
+retryGate    attempts v1=5 v2=5 exec={"charge":1,"ship":6,"refund":1} got= :: paused   

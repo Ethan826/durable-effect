@@ -1,0 +1,5 @@
+retry (control)          charges 1 failure
+sandbox then retry       charges 4 failure
+race with sibling        charges 1 SUCCESS
+catchCause               charges 1 SUCCESS
+NaN encodes to {"amount":null}
