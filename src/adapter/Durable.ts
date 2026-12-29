@@ -41,8 +41,8 @@ const releaseOf = (
 /**
  * One await on a registered fiber. Effect runs the returned cleanup only
  * when the fiber unwinds with an interrupt, first among its finalizers, and
- * not while a mask defers the interrupt (effect 4.1.5 internal/effect.ts
- * :1208-1276). So `Release` means the fiber really left the await.
+ * not while a mask defers the interrupt (effect 4.2.2 internal/effect.ts
+ * :1292-1364). So `Release` means the fiber really left the await.
  */
 const awaitOn = (
   state: AdapterState,

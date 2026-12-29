@@ -9,7 +9,7 @@ export const properties: ReadonlyArray<Property> = ["I1", "I2", "I7", "I9"];
 /**
  * I9's main check: no run loop passes B + 1 = 2,049 operations, B being
  * `MaxOpsBeforeYield`. An operation is one increment of `currentOpCount`;
- * `succeedWith` returns at multiples of 32 (internal/effect.ts:765, :843)
+ * `succeedWith` returns at multiples of 32 (internal/effect.ts:822, :922)
  * and 2,048 is one, so a loop checks the scheduler by its 2,049th.
  */
 export const maxOpsPerLoop = 2049;

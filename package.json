@@ -13,7 +13,7 @@
     "conformance:quick": "node --test conformance/closing.check.ts conformance/discard.check.ts conformance/fixtures.check.ts conformance/floors.check.ts conformance/gate.check.ts conformance/grammar.check.ts conformance/host.check.ts conformance/interpret.check.ts conformance/lifecycle.check.ts conformance/listing.check.ts conformance/logprops.check.ts conformance/opcount.check.ts conformance/sequences.check.ts"
   },
   "dependencies": {
-    "effect": "4.1.5"
+    "effect": "4.2.2"
   },
   "devDependencies": {
     "@types/bun": "1.3.6",

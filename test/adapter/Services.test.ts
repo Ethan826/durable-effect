@@ -4,8 +4,8 @@ import {
   Clock,
   Duration,
   Effect,
-  Equal,
   Fiber,
+  Hash,
   Logger,
   Random,
   Scheduler,
@@ -217,16 +217,15 @@ test("withGlobalSourceLog restores the globals, even after a throw", () => {
 });
 
 // Review Focus 5: Effect hashes a function with Hash.random, which calls
-// Math.random; a structural Equal.equals over fresh functions reaches it.
-const equalsOverFunctions = Effect.sync(() => {
-  const first = () => 1;
-  const second = () => 2;
-  return Equal.equals({ run: first }, { run: second });
+// Math.random.
+const hashOfFunction = Effect.sync(() => {
+  const fresh = () => 1;
+  return Hash.hash(fresh) === Hash.hash(fresh);
 });
 
 test("Effect's own Math.random during a task is noted, not fatal", () => {
-  const { log, kept } = runToEnd(equalsOverFunctions);
-  expect(kept).toEqual([false]);
+  const { log, kept } = runToEnd(hashOfFunction);
+  expect(kept).toEqual([true]);
   expect(log.noted).toContain("Math.random");
   expect(log.events.at(-1)).toEqual(rootExit({ _tag: "Success", value: 0 }));
 });
