@@ -32,8 +32,8 @@ const foreignResume = (
  * `foreign("resume")`, not `foreign("interrupt")`, and `host.register` is
  * asked for that fiber outside a task. The fiber is not registered yet, so
  * it has no guarded interrupt, and Effect's original `interruptUnsafe`
- * evaluates a fiber that is not running at once (effect 4.1.5
- * internal/effect.ts:607-613). Its first step asks `shouldYield` outside
+ * evaluates a fiber that is not running at once (effect 4.2.2
+ * internal/effect.ts:651-657). Its first step asks `shouldYield` outside
  * a slice: that registers the fiber, then trips the resume guard, and the
  * fiber yields before the step.
  */

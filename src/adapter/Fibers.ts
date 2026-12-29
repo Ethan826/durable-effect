@@ -53,10 +53,10 @@ export const registration =
     const known = admit(state, host, fiber);
     const interrupt = host.register(known.id);
     // On a running fiber the original only sets `_deferredInterrupt`
-    // (effect 4.1.5 internal/effect.ts:594-616). The `true` we return makes
-    // the loop queue a resume (`yieldNow`, :775-785, so the host sees a
+    // (effect 4.2.2 internal/effect.ts:637-658). The `true` we return makes
+    // the loop queue a resume (`yieldNow`, :834-844, so the host sees a
     // `Queue`), then, finding the interrupt deferred, cancel that resume and
-    // fail with the interrupt in the same run (:713-723, :689-692). The
+    // fail with the interrupt in the same run (:767-779, :743-746). The
     // queued task does nothing, and the fiber never takes its first step,
     // unless it started masked: then the interrupt waits for the mask's end.
     if (interrupt) known.interruptUnsafe();
