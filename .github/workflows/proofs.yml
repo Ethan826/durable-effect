@@ -1,0 +1,95 @@
+# The Coq proof gate on GitHub-hosted runners. It rebuilds every proof, so
+# it no longer needs to run on a laptop. A pull request that touches the
+# proofs runs it, and so does a manual run on any ref. It runs, in order:
+# - the gate's own tests, whose planted faults must fail;
+# - the gate (verification/proofs/gate/README.md), which builds from clean;
+# - the comparison of the extracted executor with the kernel.
+#
+# Keep this file on main only. A copy on the proof branch conflicts with
+# this one as soon as they differ, and GitHub runs no checks on a pull
+# request that conflicts.
+name: Proofs
+
+on:
+  pull_request:
+    paths:
+      - "verification/proofs/**"
+      - ".github/workflows/proofs.yml"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to check"
+        type: string
+        default: dossier-fuel
+
+concurrency:
+  group: proofs-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      OPAMROOT: /home/runner/.opam
+      OPAMSWITCH: proofs
+      OPAMYES: "1"
+    steps:
+      # On a pull request inputs.ref is empty: the PR's merge commit.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      - name: Install opam and the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            opam bubblewrap libgmp-dev pkg-config
+      - name: Restore the Coq switch
+        id: switch
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.opam
+          key: coq-ubuntu-24.04-${{ hashFiles('verification/proofs/opam-switch.lock') }}
+      # The lock file pins every package and holds its definition.
+      - name: Build the Coq switch from the lock file
+        if: steps.switch.outputs.cache-hit != 'true'
+        run: |
+          opam init --bare --no-setup --disable-sandboxing
+          opam switch create proofs --empty
+          opam switch import verification/proofs/opam-switch.lock
+          opam clean --download-cache --switch-cleanup
+      - name: Save the Coq switch
+        if: steps.switch.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.opam
+          key: coq-ubuntu-24.04-${{ hashFiles('verification/proofs/opam-switch.lock') }}
+      - name: Show the versions
+        run: opam exec -- coqc --version
+      - name: The gate's tests
+        working-directory: verification/proofs
+        run: opam exec -- bash gate/test-check-axioms-coq.sh
+      - name: The gate
+        working-directory: verification/proofs
+        env:
+          MAKEFLAGS: "-j4"
+        run: |
+          opam exec -- gate/check-axioms-coq.sh \
+            _CoqProject axioms-report.txt theorems.txt
+      - name: Extracted code agrees with the kernel
+        working-directory: verification/proofs
+        run: opam exec -- sh extraction/check-extraction.sh
