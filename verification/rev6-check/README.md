@@ -226,8 +226,8 @@ in 3 shards.
 - `estimate-tier.mjs`: estimates a tier's cost from a seeded sample of programs. Run it before
   the 3-statement tier.
 - `random-walks.mjs`, `smallest-witness.mjs`, `replay-path.mjs`: random walks through the
-  predicates, the smallest rejected history for one predicate, and replaying a path that
-  `tier.mjs` printed.
+  predicates, with a count of the different walks; the smallest rejected history for one
+  predicate; and replaying a path that `tier.mjs` printed.
 - `random.mjs`: the seeded random generator that the sampling tools share. It replaced a faulty
   generator on 2026-12-28. The faulty generator began to repeat after 12,000 to 15,000 draws, so
   a run of `random-walks.mjs` with 30,000 walks made only 3,876 different walks. The same run
