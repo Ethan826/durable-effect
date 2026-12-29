@@ -1,0 +1,26 @@
+// bun s.ts <shard> <shards> <seed> <seconds> [no-H]
+import { go, M } from "./h.ts"; const { Effect, Fiber, Queue } = M;
+const [shard, , seed, secs] = process.argv.slice(2, 6).map(Number), noH = process.argv.includes("no-H");
+let s = (seed * 1000 + shard) >>> 0; const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const KS = noH ? "OQUTCEAFGJXVWKLS" : "OQUTCEAFGJXHVWKLS"; const gen = (d: number): string => { const k = d === 0 ? "O" : KS[Math.floor(rnd() * KS.length)]; return k === "O" || k === "S" ? k : k === "Q" ? `Q(${gen(d - 1)},${gen(d - 1)})` : `${k}(${gen(d - 1)})`; };
+const parse = (t: string): any => { let i = 0; const p = (): any => { const k = t[i++]; if (k === "O" || k === "S") return { k }; i++; const a = [p()]; if (t[i] === ",") { i++; a.push(p()); } i++; return { k, a }; }; return p(); };
+const build = (x: any, n: any, path: string): any => { const b = (i = 0, q = "") => build(x, n.a[i], path + n.k + i + q), mark = x.log("MARK " + path + n.k), end = (e: any) => Effect.andThen(e, mark);
+ const joined = (e: any) => Effect.flatMap(Effect.forkChild(e, { startImmediately: true }), (f: any) => Fiber.join(f));
+ switch (n.k) { case "O": return x.op(path); case "Q": return Effect.andThen(b(0), b(1)); case "U": return Effect.uninterruptible(end(b())); case "T": return Effect.raceFirst(b(), x.op("timer" + path)); case "C": return joined(b());
+  case "E": return Effect.forEach([1, 2, 3], (i: number) => b(0, "#" + i), { concurrency: 2 }); case "A": return Effect.forEach([1, 2, 3], (i: number) => b(0, "#" + i), { concurrency: 3 });
+  case "F": return Effect.ensuring(Effect.never, end(b())); case "G": return Effect.ensuring(Effect.void, end(b())); case "J": return Effect.flatMap(Effect.forkChild(b(), { startImmediately: true }), (f: any) => Effect.ensuring(Effect.never, end(Fiber.join(f))));
+  case "X": return Effect.acquireUseRelease(Effect.forkChild(b(), { startImmediately: true }), () => Effect.never, (f: any) => end(Fiber.join(f)));
+  case "W": return Effect.forEach([1, 2, 3], (i: number) => Effect.withFiber((me: any) => Effect.andThen(Effect.forkDetach(Effect.andThen(Fiber.await(me), x.op(path + "audit" + i)), { startImmediately: true }), b(0, "#" + i))), { concurrency: 2 });
+  case "K": return Effect.gen(function* () { const q: any = yield* Queue.bounded(1); for (const i of [1, 2, 3]) yield* Effect.forkDetach(Queue.offer(q, i), { startImmediately: true }); const run = Effect.runForkWith(yield* Effect.context()); const fs: any[] = []; for (let j = 0; j < 3; j++) yield* Effect.flatMap(Queue.take(q), (i: any) => { fs.push(run(b(0, "#" + i))); return Effect.void; }); yield* end(Fiber.awaitAll(fs)); });
+  case "L": return Effect.andThen(Effect.forkDetach(Effect.never), Effect.ensuring(b(), Effect.yieldNow));
+  case "S": return Effect.gen(function* () { yield* Effect.forkDetach(Effect.forever(Effect.yieldNow)); yield* Effect.yieldNow; yield* Effect.yieldNow; yield* Effect.yieldNow; });
+  case "H": return Effect.flatMap(Effect.forEach([1, 2], (i: number) => Effect.forkDetach(b(0, "#" + i)), { concurrency: 2 }), (fs: any) => end(Effect.forEach(fs, (f: any) => Fiber.join(f)))); default: return Effect.ensuring(Effect.never, Effect.forkDetach(b())); } };
+const prog = (ts: string[]) => (x: any) => Effect.andThen(Effect.forEach(ts, (t, i) => Effect.forkDetach(build(x, parse(t), i + ":"), { startImmediately: true })), Effect.succeed(1));
+const hold = { includes: (n: string) => n.startsWith("timer") };
+const B = { rule: "orphan", dead: "inherit", later: "noStarts", cap: 400, hold };
+const V: any = { sup: { sup: 1 }, "MUTANT parent": { sup: 1, only: "parent" }, "MUTANT running": { sup: 1, only: "running" }, "MUTANT all": { sup: 1, rule: "all" } };
+const seen = new Set<string>(), T: any = {}, ex: any = {}, refEnds: any = {}; let n = 0; const t0 = Date.now();
+const note = (v: string, what: string, key: string) => { const c = T[v] ??= {}; c[what] = (c[what] ?? 0) + 1; const e = v + "/" + what; if (!ex[e] || key.length < ex[e].length) ex[e] = key; };
+const once = (ts: string[]) => { const key = ts.join(";"); n++; if (seen.has(key)) return; seen.add(key); const marks = (r: any) => new Set(r.log.filter((l: string) => l.startsWith("MARK"))); const ref = go(prog(ts), { ...B, wrap: 1 }), rm = marks(ref); refEnds[ref.end] = (refEnds[ref.end] ?? 0) + 1; if (ref.unknown) note("wrap", "unknown", key); if (ref.end !== "OUTPUT") note("wrap", "end " + ref.end, key);
+ for (const [v, o] of Object.entries(V)) { const r = go(prog(ts), { ...B, ...(o as any) }); if (r.unknown) note(v, "unknown", key); if (JSON.stringify(r.creators) !== JSON.stringify(ref.creators)) note(v, "creators differ", key); const m = marks(r); if ([...rm].some((y) => !m.has(y))) note(v, "mark lost", key); if (r.end !== ref.end) note(v, "end " + r.end + " not " + ref.end, key); } };
+while (Date.now() - t0 < secs * 1000) once(rnd() < 0.5 ? [gen(3)] : [gen(2), gen(3)]); console.log(JSON.stringify({ shard, seed, noH, sampled: n, distinct: seen.size, refEnds })); for (const v in T) console.log(v, JSON.stringify(T[v])); console.log("shortest", JSON.stringify(ex, null, 1));

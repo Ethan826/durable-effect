@@ -1,0 +1,8 @@
+Review 6 sampler (written before the first run of s6.ts). Same host as review 5 (no journal, cancel, crash); COPY=1.
+PROGRAM: root forks 1 or 2 background fibers at once and returns. Body depth <= 3 from review 5's letters plus
+ W(b) forEach of 3, concurrency 2, each item watched by a detached fiber that awaits it and then does a durable op;
+ K(b) three producers detached by the body offer to a bounded(1) queue; the body takes each value and starts b with runForkWith in the continuation, then awaits all, with a mark;
+ L(b) detach a listener (never), then b, then finalizer that yields; S detach a spinner (forever yieldNow), then three yields.
+RULES compared: hook (evidence's mechanism) with repeated looks; wrap (exits known by wrapping addObserver) with repeated looks; wrap with looks exactly as the text (one look in the exit turn; later turns: one early, one at end); mutants: all (interrupt every live fiber); direct (only the direct creator).
+CHECK: creator differs from wrap; unknown creator; mark lost against wrap; end BLOCKED or never-ending turn although wrap+repeat ends in OUTPUT.
+ORACLE for the wrap rule itself: every fiber's true parent named by the program? No: wrap is the reference here, so the sample compares, and does not prove wrap right.
