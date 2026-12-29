@@ -73,7 +73,8 @@ expect "theorem in the list but not the sources" "$d" "theorem list differs"
 
 d=$(fixture stale "$CLEAN" "$LIST")
 expect "stale: first run" "$d" "no committed report"; accept "$d"
-sed -i '' 's/Proof. reflexivity. Qed./Proof. apply NNPP. intro H. apply H. reflexivity. Qed./' "$d/Fix/Main.v"
+# With a suffix, -i works in both GNU sed and the sed on macOS.
+sed -i.bak 's/Proof. reflexivity. Qed./Proof. apply NNPP. intro H. apply H. reflexivity. Qed./' "$d/Fix/Main.v"
 expect "proof now uses another axiom" "$d" "axioms report differs"
 
 d=$(fixture broken "Theorem t_bad : 1 = 1. Proof. reflexivity" "Fix.Main.t_bad")
