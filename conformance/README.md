@@ -1,6 +1,6 @@
 # Conformance suite
 
-This suite checks that Effect 4.1.5, run through the adapter in `src/adapter/`,
+This suite checks that Effect 4.2.2, run through the adapter in `src/adapter/`,
 meets the runtime interface of issue #37. It generates programs from a grammar
 of Effect combinators, runs each under a scripted host, and checks the
 interface properties I1 to I9. Every property has the mutants #37 names, each a
