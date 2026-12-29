@@ -1,0 +1,11 @@
+Effect.fail(TerminalError)                                 Fail(TerminalError)                      terminal
+Effect.promise rejecting with TerminalError                Die(TerminalError)                       RETRYABLE
+Effect.sync throwing TerminalError                         Die(TerminalError)                       RETRYABLE
+Effect.fail(TerminalError) then orDie                      Die(TerminalError)                       RETRYABLE
+fail(TerminalError), finalizer dies                        Die(TerminalError)+Die(String)           RETRYABLE
+declared failure, sibling interrupted (all, unbounded)     Fail(String)                             declared (if a Schema is given)
+two declared failures (all, unbounded)                     Fail(String)                             declared (if a Schema is given)
+charge ok, then abort during release                       Interrupt()                              abort
+charge ok at 1 ms, abort at 20 ms (after settling)         Success                                  success
+charge ok, then a sleep, abort during the sleep            Interrupt()                              abort
+CancelledError is a TerminalError: true | TimeoutError: true | PauseError: false

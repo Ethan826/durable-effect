@@ -29,7 +29,7 @@ const idOf = (state: AdapterState) =>
  * The defect of a read on a fiber the adapter never registered. Effect
  * calls a service's unsafe readers synchronously inside a fiber's step, so
  * a throw is the only way out of one. The run loop catches it and the fiber
- * dies with it (effect 4.1.5 internal/effect.ts:727-731), as an await on
+ * dies with it (effect 4.2.2 internal/effect.ts:780-786), as an await on
  * such a fiber does.
  */
 const unregistered = (): never => {
@@ -113,9 +113,9 @@ const safeSpan = Number.MAX_SAFE_INTEGER - Number.MIN_SAFE_INTEGER + 1;
 
 /**
  * The adapter's `Random`, built from `host.draw`, which answers a 32-bit
- * unsigned integer for the current fiber. Effect 4.1.5's `Random` has two
+ * unsigned integer for the current fiber. Effect 4.2.2's `Random` has two
  * methods, and every generator in `effect/Random` and `Schedule` goes
- * through them. Both follow Effect's own layout (provenance: effect 4.1.5
+ * through them. Both follow Effect's own layout (provenance: effect 4.2.2
  * src/Random.ts:611-627, the seeded generator). `nextDoubleUnsafe` takes
  * two draws, the low 21 bits of the first over all 32 of the second, and
  * divides that 53-bit integer by 2^53, giving [0, 1). `nextIntUnsafe`

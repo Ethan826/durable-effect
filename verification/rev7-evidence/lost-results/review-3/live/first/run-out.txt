@@ -1,0 +1,23 @@
+register 20982 201
+
+== deployment 1, no onResultLost, after its retries
+ackWait      attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+noAck        attempts v1=2 v2=0 exec={"charge":1,"ship":1} got= :: running  RT0007 [500 Internal] charge ran; its result is lost Error: charge ran; its result is lost     at violation (file://<work>/review-3/live/serve.mjs:29:9)     at async HandlerWrapper.invoke (file://<repo>/spike/node_modules/@restatedev/restate-sdk/d
+noWait       attempts v1=5 v2=0 exec={"charge":1} got= :: paused   
+abort        attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+cancelCall   attempts v1=5 v2=0 exec={"charge":1,"callee":1} got= :: paused   
+fingerprint  attempts v1=5 v2=0 exec={"charge":1,"ship":1} got= :: paused   
+retryPoll    attempts v1=5 v2=0 exec={"charge":1,"ship":5} got= :: paused   
+retryGate    attempts v1=5 v2=0 exec={"charge":1} got= :: paused   
+register 20984 201
+resume noAck 409 {"message":"The invocation 'inv_16FmtiacVXjy0EmANYZ7WPZTEfXwlNrVvt' is still running or the deployment id is not pinned yet, deployment id cannot be changed.","restate_code":null}
+
+== resumed on deployment 2, which adds onResultLost
+ackWait      attempts v1=5 v2=1 exec={"charge":1,"ship":1,"refund":1} got=value:shipped :: completed success  
+noAck        attempts v1=2 v2=0 exec={"charge":1,"ship":1} got= :: running  RT0007 [500 Internal] charge ran; its result is lost Error: charge ran; its result is lost     at violation (file://<work>/review-3/live/serve.mjs:29:9)     at async HandlerWrapper.invoke (file://<repo>/spike/node_modules/@restatedev/restate-sdk/d
+noWait       attempts v1=5 v2=1 exec={"charge":1,"refund":1,"ship":1} got=value:shipped :: completed success  
+abort        attempts v1=5 v2=1 exec={"charge":1,"ship":1,"refund":1} got=value:shipped :: completed success  
+cancelCall   attempts v1=5 v2=5 exec={"charge":1,"callee":1} got= :: paused   
+fingerprint  attempts v1=5 v2=5 exec={"charge":1,"ship":1} got= :: paused   
+retryPoll    attempts v1=5 v2=5 exec={"charge":1,"ship":10,"refund":1} got= :: paused   
+retryGate    attempts v1=5 v2=5 exec={"charge":1,"refund":1,"ship":5} got= :: paused   

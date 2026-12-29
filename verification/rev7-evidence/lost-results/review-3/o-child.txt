@@ -1,0 +1,20 @@
+mutant=none op=child 92.7s {"programs":245,"histories":901522,"capped":12,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 18062
+     child noop noop ensuring  <= CANCEL, b=lost, fin=ok
+     child noop fail ensuring  <= CANCEL, b=lost, fin=ok
+     child noop step ensuring  <= CANCEL, b=lost, fin=ok
+     child noop nest ensuring  <= CANCEL, b=lost, fin=ok
+     child fail noop ensuring  <= CANCEL, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 275656
+     child noop fail catchCause  <= b=lost
+     child fail noop none  <= a=lost, b=ok
+     child fail fail none  <= a=lost, b=ok
+     child fail fail catchCause  <= b=lost
+     child fail step none  <= a=lost, b=ok
+-- P5b stopped by another run's violation: 532613
+     child plain step none  <= b=lost, a=lost
+     child plain nest none  <= b=lost, a=lost
+     child step plain none  <= a=lost, b=lost
+     child nest plain none  <= a=lost, b=lost
+     child plain step unint  <= b=lost, a=lost
+exit 0

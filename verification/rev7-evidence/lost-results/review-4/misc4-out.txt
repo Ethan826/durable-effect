@@ -1,0 +1,3 @@
+encode and decode succeed: {"cents":"500"}
+compare THROWS after the closure settled: a.cents.toFixed is not a function
+same seed, same sample in one process: true

@@ -1,0 +1,43 @@
+mutant=noHold op=detach 7.2s {"programs":320,"histories":89651,"capped":28,"long":0,"stuck":0,"loops":0,"heldCancels":0}
+-- INFO a run with a recovery is still awaited when closing begins, invocation completes: 3927
+     detach noop noop none  <= b=ok
+     detach noop fail none  <= b=ok
+     detach noop step none  <= b=ok
+     detach noop nest none  <= b=ok
+     detach fail noop none  <= b=ok
+-- INFO defect without a lost-result violation: 10739
+     detach step noop none  <= a=lost, b=ok
+     detach step fail none  <= a=lost, b=ok
+     detach step step none  <= a=lost, b=ok
+     detach step nest none  <= a=lost, b=ok
+     detach nest noop none  <= a=lost, b=ok
+-- INFO lost, delivered to nobody, invocation completes: 906
+     detach noop noop ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop fail ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop step ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop nest ensuring  <= CANCEL, b=lost, fin=ok
+     detach fail noop ensuring  <= CANCEL, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 10191
+     detach noop fail catchCause  <= b=lost
+     detach fail noop none  <= a=lost, b=ok
+     detach fail fail none  <= a=lost, b=ok
+     detach fail fail catchCause  <= b=lost
+     detach fail step none  <= a=lost, b=ok
+-- P5b stopped by another run's violation: 41876
+     detach noop never none  <= b=lost, a=ok
+     detach noop never none  <= a=ok, b=lost
+     detach fail never none  <= b=lost, a=ok
+     detach fail never none  <= a=ok, b=lost
+     detach step never none  <= b=lost, a=ok
+-- P5b stopped by the root's exit (invocation COMPLETES): 1344
+     detach tstep noop none  <= a=lost, b=ok
+     detach tstep fail none  <= a=lost, b=ok
+     detach tstep step none  <= a=lost, b=ok
+     detach tstep nest none  <= a=lost, b=ok
+     detach tstep plain none  <= a=lost, b=ok
+-- P5b stopped by the root's exit (invocation is a defect): 13791
+     detach step noop none  <= a=lost, b=ok
+     detach step fail none  <= a=lost, b=ok
+     detach step step none  <= a=lost, b=ok
+     detach step nest none  <= a=lost, b=ok
+     detach nest noop none  <= a=lost, b=ok

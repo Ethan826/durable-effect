@@ -1,0 +1,2 @@
+run.sh exit 1
+shortcleanup exit 0

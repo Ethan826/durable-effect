@@ -1,0 +1,49 @@
+mutant=holdFirst op=detachThen 2.4s {"programs":320,"histories":30054,"capped":0,"long":0,"stuck":216,"loops":0,"heldCancels":3112}
+-- HANG nothing pending, no violation, exit held: 216
+     detachThen never noop none  <= a=lost, w=ok
+     detachThen never fail none  <= a=lost, w=ok
+     detachThen never step none  <= a=lost, w=ok
+     detachThen never nest none  <= a=lost, w=ok
+     detachThen never plain none  <= a=lost, w=ok
+-- INFO a body run is issued after the root's exit, invocation completes: 1616
+     detachThen step noop none  <= a=lost, w=ok, a.r1=ok
+     detachThen step fail none  <= a=lost, w=ok, a.r1=ok
+     detachThen step step none  <= a=lost, w=ok, a.r1=ok
+     detachThen step nest none  <= a=lost, w=ok, a.r1=ok
+     detachThen tstep noop none  <= a=lost, w=ok, a.t=ok
+-- INFO a run with a recovery is still awaited when closing begins, invocation completes: 4060
+     detachThen noop noop none  <= w=ok
+     detachThen noop fail none  <= w=ok
+     detachThen noop step none  <= w=ok
+     detachThen noop nest none  <= w=ok
+     detachThen fail noop none  <= w=ok
+-- INFO defect without a lost-result violation: 1386
+     detachThen noop step none  <= a=lost, b=lost, w=ok
+     detachThen noop nest none  <= a=lost, b=lost, w=ok
+     detachThen noop step unint  <= a=lost, b=lost, w=ok
+     detachThen noop step2 none  <= a=lost, b=lost, w=ok
+     detachThen noop nest unint  <= a=lost, b=lost, w=ok
+-- INFO recovery failed, root SUCCEEDS: 4006
+     detachThen fail noop none  <= a=lost, w=ok
+     detachThen fail fail none  <= a=lost, w=ok
+     detachThen fail step none  <= a=lost, w=ok
+     detachThen fail nest none  <= a=lost, w=ok
+     detachThen fail plain none  <= a=lost, w=ok
+-- P5b stopped by another run's violation: 7647
+     detachThen step noop none  <= a=lost, a.r1=lost
+     detachThen step fail none  <= a=lost, a.r1=lost
+     detachThen step step none  <= a=lost, a.r1=lost
+     detachThen step nest none  <= a=lost, a.r1=lost
+     detachThen step plain none  <= a=lost, a.r1=lost
+-- P5b stopped by the root's exit (invocation COMPLETES): 212
+     detachThen noop tstep none  <= a=lost, b=lost, w=ok
+     detachThen noop tstep unint  <= a=lost, b=lost, w=ok
+     detachThen noop tstep none  <= a=lost, b=lost, CANCEL
+     detachThen noop tstep catchCause  <= a=lost, b=lost, w=ok
+     detachThen noop tstep catchCause  <= a=lost, b=lost, CANCEL
+-- P5b stopped by the root's exit (invocation is a defect): 1655
+     detachThen noop step none  <= a=lost, b=lost, w=ok
+     detachThen noop nest none  <= a=lost, b=lost, w=ok
+     detachThen noop step unint  <= a=lost, b=lost, w=ok
+     detachThen noop step2 none  <= a=lost, b=lost, w=ok
+     detachThen noop nest unint  <= a=lost, b=lost, w=ok

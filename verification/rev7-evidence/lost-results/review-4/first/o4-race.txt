@@ -1,0 +1,25 @@
+mutant=none op=race 21.2s {"programs":320,"histories":81026,"capped":12,"long":0,"stuck":64,"loops":0,"heldCancels":0}
+-- HANG nothing pending, no violation: 64
+     race noop never none  <= b=lost, CANCEL, a=lost
+     race fail never none  <= b=lost, CANCEL, a=lost
+     race step never none  <= b=lost, CANCEL, a=lost
+     race nest never none  <= b=lost, CANCEL, a=lost
+     race never noop none  <= a=lost, CANCEL, b=lost
+-- INFO lost, delivered to nobody, invocation completes: 3434
+     race noop noop ensuring  <= a=ok, b=lost, fin=ok
+     race noop noop ensuring  <= b=ok, a=lost, fin=ok
+     race noop fail ensuring  <= a=ok, b=lost, fin=ok
+     race noop fail ensuring  <= b=ok, a=lost, fin=ok
+     race noop step ensuring  <= a=ok, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 20813
+     race noop fail none  <= b=lost, a=ok
+     race fail noop none  <= a=lost, b=ok
+     race fail fail none  <= a=lost, b=ok
+     race fail fail none  <= b=lost, a=ok
+     race fail step none  <= a=lost, b=ok
+-- P5b stopped by another run's violation: 40118
+     race noop never none  <= b=lost, a=ok
+     race fail never none  <= b=lost, a=ok
+     race step never none  <= b=lost, a=ok
+     race nest never none  <= b=lost, a=ok
+     race never noop none  <= a=lost, b=ok

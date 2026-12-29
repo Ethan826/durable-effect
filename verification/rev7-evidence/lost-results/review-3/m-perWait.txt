@@ -1,0 +1,38 @@
+mutant=perWait op=seq,shared 212.9s {"programs":490,"histories":1371150,"capped":15,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 85553
+     seq noop noop ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop fail ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop step ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop nest ensuring  <= CANCEL, a=lost, fin=ok
+     seq fail noop ensuring  <= CANCEL, a=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 136552
+     seq fail noop catchCause  <= a=lost
+     seq fail fail catchCause  <= a=lost
+     seq fail step catchCause  <= a=lost
+     seq fail nest catchCause  <= a=lost
+     seq fail plain catchCause  <= a=lost
+-- P4 VIOLATED: 404595
+     seq noop nest none  <= a=ok, b=lost, b.r1=lost
+     seq fail nest none  <= a=ok, b=lost, b.r1=lost
+     seq step nest none  <= a=ok, b=lost, b.r1=lost
+     seq nest noop none  <= a=lost, a.r1=lost, b=ok
+     seq nest fail none  <= a=lost, a.r1=lost, b=ok
+-- P5a VIOLATED: 1351109
+     shared noop noop none  <= b=ok, a=lost
+     shared noop noop none  <= a=lost, b=ok
+     shared noop fail none  <= b=ok, a=lost
+     shared noop fail none  <= a=lost, b=ok
+     shared noop step none  <= b=ok, a=lost
+-- P5b stopped by another run's violation: 239785
+     seq step noop none  <= a=lost, a.r1=lost
+     seq step fail none  <= a=lost, a.r1=lost
+     seq step step none  <= a=lost, a.r1=lost
+     seq step nest none  <= a=lost, a.r1=lost
+     seq step plain none  <= a=lost, a.r1=lost
+-- P5b stopped by the root's exit (invocation COMPLETES): 254499
+     seq step noop none  <= a=lost, CANCEL
+     seq step fail none  <= a=lost, CANCEL
+     seq step step none  <= a=lost, CANCEL
+     seq step nest none  <= a=lost, CANCEL
+     seq nest noop none  <= a=lost, CANCEL
+exit 0

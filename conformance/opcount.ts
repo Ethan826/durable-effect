@@ -6,7 +6,7 @@ import type { AnyFiber } from "../src/adapter/State.ts";
 /**
  * Operations counted for I9. An operation is one increment of a fiber's
  * `currentOpCount`, which Effect resets when a run loop starts and leaves
- * alone when the loop ends (internal/effect.ts:685, :693, :765). So a
+ * alone when the loop ends (internal/effect.ts:739, :747, :822). So a
  * loop's final count is exact, inline steps after its last scheduler check
  * included. `current` is this task's sum, `max` the most in any task and
  * `maxLoop` the most in any one run loop. `misregistered` counts fibers the

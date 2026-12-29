@@ -1,0 +1,34 @@
+Fixed before the first run of oracle4.mjs and model4.mjs (2026-12-27).
+oracle4.mjs = oracle3.mjs with version 4's B5 (held exit), S6 as revision 6 writes it, and cancels during the hold.
+Leaf  ::= plain | rec(F).  F ::= noop | fail | step | step2 | tstep | nest (all as in review 3) | never (Effect.never: nothing can end it)
+Body  ::= op(Leaf_a, Leaf_b), op in review 3's ten { all race raceFirst seq timeout shared cached detach child scoped } plus
+          detach2 (a and b each in forkDetach, then the root's own step w), detachThen (forkDetach(a then b), then the step w)
+Top   ::= Body | sandboxRetry1 | catchCause | ensuring(durable step) | uninterruptible.   8 x 8 x 12 x 5 = 3840 programs.
+Results: body runs {ok, lost}; recovery steps {ok, lost, terminal}; timers, w and the ensuring step {ok}.
+Schedules: every order of consumption, one entry a turn; at most ONE cancel, at every turn boundary, before the exit AND during the hold.
+  The cancel after closing begins is not a branch: closing reads nothing more in this model. A crash or suspension at any point is the same
+  history run again from its start, which is how every history is run (stateless search).
+Bounds: at most 14 entries a history; 15,000 histories a program (programs that hit it are counted and are not exhaustive).
+Executor: root's exit reported -> closing begins at once if no recovery is running, otherwise at the end of the turn in which the last one ends.
+  A cancel consumed after the exit: no turn, no delivery. S6 as written: a violation only while the root has NOT reported its exit.
+Judge (trace only):
+  P4 a lost record taken while its caller waited: recovery started or the invocation does not complete.
+  P5a at most one start per run command.   P5b a started recovery ends by itself, or a violation cut it; anything else is VIOLATED.
+  P6 nothing issued after the violation.   C30 a history with a cancel after the exit has the same trace and exit as the one without it.
+  HANG nothing is pending, the attempt is open and no violation is recorded.
+  INFO a body run issued after the root's exit; a run with a recovery still awaited when closing begins, so that its lost record, if already
+  queued, is dropped (B2) and the invocation completes.
+Mutants: noHold (version 3), cancelHits (a cancel during the hold interrupts live fibers), holdFirst (only the first recovery holds the exit).
+Not covered: freeze, clock samples, calls, closures (model4.mjs), deadlines, two cancels, more than 2 body runs.
+
+model4.mjs, closures around a B1a violation. The charge is lost. Siblings: 1 or 2 runs, each
+  { notEntered | executing } x { ok | terminal | retryable } x { no limit | maxRetryAttempts 1 }, both settle orders.
+  Attempts: 3 with the old code, then the fixed code runs up to 3 (its closures end the same way).
+  SDK rule from context_impl.js: an outcome reaches the VM only some microtasks after the closure settles; whatever arrives after the error is lost.
+  A limit of 1 makes the VM store a terminal failure for a retryable one (seen live, limitGive).
+Readings of B3: end = afterProposal | atSettlement; retryable = discard | giveLimitedLast | giveAll (settle order); gate = closed | open; wait = yes | no.
+Judge: a sibling that ended ok, terminal, or retryably at its limit of 1 is executed once in total.
+
+Changes after the first run (first/; cap 2,000): (1) harness only: the blocked-handler check now also runs after an entry that no fiber awaits is
+consumed; without it 1,000s of "HANG" rows outside the hold were the harness's own. (2) the cap a program is 5,000 histories, not 15,000, for time.
+Programs, schedules and judge are unchanged.

@@ -1,0 +1,28 @@
+refund                             root exits, forkDetach     | still running | root exited: true | live fibers: 1
+refund                             root exits, forkChild      | still running | root exited: false | live fibers: 2
+refund                             cancel while refund runs   | still running | root exited: false | live fibers: 1
+refund, Effect.timeout             root exits, forkDetach     | refund dropped, recovery ended: Interrupt | root exited: true | live fibers: 0
+refund, Effect.timeout             root exits, forkChild      | still running | root exited: false | live fibers: 4
+refund, Effect.timeout             cancel while refund runs   | still running | root exited: false | live fibers: 3
+Effect.all of 2, concurrent        root exits, forkDetach     | still running | root exited: true | live fibers: 3
+Effect.all of 2, concurrent        root exits, forkChild      | still running | root exited: false | live fibers: 4
+Effect.all of 2, concurrent        cancel while refund runs   | still running | root exited: false | live fibers: 3
+Effect.all of 2, sequential        root exits, forkDetach     | still running | root exited: true | live fibers: 1
+Effect.all of 2, sequential        root exits, forkChild      | still running | root exited: false | live fibers: 2
+Effect.all of 2, sequential        cancel while refund runs   | still running | root exited: false | live fibers: 1
+Effect.race(refund, other)         root exits, forkDetach     | refund dropped, other dropped, recovery ended: Interrupt+Interrupt | root exited: true | live fibers: 0
+Effect.race(refund, other)         root exits, forkChild      | still running | root exited: false | live fibers: 4
+Effect.race(refund, other)         cancel while refund runs   | still running | root exited: false | live fibers: 3
+forEach concurrent                 root exits, forkDetach     | still running | root exited: true | live fibers: 3
+forEach concurrent                 root exits, forkChild      | still running | root exited: false | live fibers: 4
+forEach concurrent                 cancel while refund runs   | still running | root exited: false | live fibers: 3
+Effect.interruptible(refund)       root exits, forkDetach     | refund dropped, recovery ended: Interrupt | root exited: true | live fibers: 0
+Effect.interruptible(refund)       root exits, forkChild      | refund dropped, recovery ended: Interrupt | root exited: true | live fibers: 0
+Effect.interruptible(refund)       cancel while refund runs   | refund dropped, recovery ended: Interrupt | root exited: true | live fibers: 0
+acquireUseRelease, use = refund    root exits, forkDetach     | still running | root exited: true | live fibers: 1
+acquireUseRelease, use = refund    root exits, forkChild      | still running | root exited: false | live fibers: 2
+acquireUseRelease, use = refund    cancel while refund runs   | still running | root exited: false | live fibers: 1
+
+== forced yield at every operation, interrupt after k queued tasks: is there a gap between delivery and the start?
+mask around await and recovery               -SSSSSSSSSSSSS
+uninterruptible(recovery) after the await    --SSSSSSSSSSSS

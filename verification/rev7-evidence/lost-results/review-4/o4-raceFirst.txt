@@ -1,0 +1,19 @@
+mutant=none op=raceFirst 33.3s {"programs":320,"histories":134480,"capped":12,"long":0,"stuck":0,"loops":0,"heldCancels":0}
+-- INFO lost, delivered to nobody, invocation completes: 19392
+     raceFirst noop noop ensuring  <= a=ok, b=lost, fin=ok
+     raceFirst noop noop ensuring  <= b=ok, a=lost, fin=ok
+     raceFirst noop fail ensuring  <= a=ok, b=lost, fin=ok
+     raceFirst noop fail ensuring  <= b=ok, a=lost, fin=ok
+     raceFirst noop step ensuring  <= a=ok, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 24124
+     raceFirst noop fail catchCause  <= b=lost
+     raceFirst fail noop catchCause  <= a=lost
+     raceFirst fail fail catchCause  <= a=lost
+     raceFirst fail fail catchCause  <= b=lost
+     raceFirst fail step catchCause  <= a=lost
+-- P5b stopped by another run's violation: 69276
+     raceFirst noop never none  <= b=lost, a=ok
+     raceFirst fail never none  <= b=lost, a=ok
+     raceFirst step never none  <= b=lost, a=ok
+     raceFirst nest never none  <= b=lost, a=ok
+     raceFirst never noop none  <= a=lost, b=ok

@@ -1,0 +1,30 @@
+variant b; S_MS=600 CANCEL_DELAYS=20,350; server: restate-server 1.8.1; node v26.6.0; started 2026-12-12T03:18:31Z
+0 main inv_17cJhLug4Dix4Lq4x2RzFjm77Ur4RkP5XB sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=20 cancelMs=33
+1 main inv_1loN9DUmdisH2ATaysDLcdgSj9nke5n6mv sig=4 s=5 id=7 HAZARD  completed:success attempts=2 delay=350 cancelMs=465
+2 control inv_11PaIueavP2e3g8ZVdyC7EDdJ8qgBUFxYZ sig=6 s=7 id=3 -  completed:success attempts=2 delay=100 cancelMs=482
+done: mains=2 hazards=2
+== summary
+| group | invocations | 570 seen | final status | attempts | effect count | live = replay |
+|---|---|---|---|---|---|---|
+| main, hazard (cancel < s < id) | 2 | 0 | {"completed:success":2} | {"2":2} | {"1":2} | 2/2 |
+| main, cancel < id, s first | 0 | 0 | {} | {} | {} | 0/0 |
+| main, id < cancel | 0 | 0 | {} | {} | {} | 0/0 |
+| control (id < cancel) | 1 | 0 | {"completed:success":1} | {"2":1} | {"1":1} | 1/1 |
+
+controls with cancel before id: 0
+
+traces (live => last replay), by group:
+  2 x main hazard :: race1.0 rejected:CancelledError:409:Cancelled | await2 resolved:sleep | childEnd rejected:TerminalError:409:Cancelled  =>  race1.0 rejected:CancelledError:409:Cancelled | await2 resolved:sleep | childEnd rejected:TerminalError:409:Cancelled
+  1 x control :: race1.0 resolved:"id" | race1.1 rejected:CancelledError:409:Cancelled | await2 resolved:sleep | childEnd rejected:TerminalError:409:Cancelled  =>  race1.0 resolved:"id" | race1.1 rejected:CancelledError:409:Cancelled | await2 resolved:sleep | childEnd rejected:TerminalError:409:Cancelled
+
+journal shapes:
+  2 x main: C:Input, C:Sleep, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:OneWayCall, N:CallInvocationId, C:Sleep, N:Sleep, C:SendSignal, C:AttachInvocation, N:AttachInvocation, C:Output
+  1 x control: C:Input, C:Sleep, C:OneWayCall, N:CallInvocationId, C:Sleep, N:Sleep, N:Signal, N:Sleep, C:AttachInvocation, C:Sleep, N:Sleep, C:SendSignal, N:AttachInvocation, C:Output
+== sdk log: warn/experimental lines
+   1 [restate][2026-12-12T03:18:29.441Z] WARN: Accepting requests without validating request signatures; handler access must be restricted
+   1 [restate][2026-12-12T03:18:33.863Z][F1Child/slow][inv_18Gi5MV8z3WD06Ly6E4eTHcXHKthPecz18] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:18:33.889Z][F1/main][inv_17cJhLug4Dix4Lq4x2RzFjm77Ur4RkP5XB] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:18:37.860Z][F1Child/slow][inv_1g9CebTmN8ow1Bvcp1IsOHeAs7MuNL8oAv] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:18:37.877Z][F1/main][inv_1loN9DUmdisH2ATaysDLcdgSj9nke5n6mv] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:18:41.879Z][F1Child/slow][inv_10WWk8X0DoTn3MC4madBg8vYXvGJyQ46lQ] WARN: Error when processing a Restate context operation.
+   1 [restate][2026-12-12T03:18:41.903Z][F1/control][inv_11PaIueavP2e3g8ZVdyC7EDdJ8qgBUFxYZ] WARN: Error when processing a Restate context operation.

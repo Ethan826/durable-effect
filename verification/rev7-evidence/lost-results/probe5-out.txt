@@ -1,0 +1,5 @@
+N5 rejected promise   Die
+N5 throw in sync      Die
+N5 typed failure      Fail
+N4 direct    saved as "ok" called equivalent: true
+N4 in a Set  saved as ["ok"] called equivalent: true

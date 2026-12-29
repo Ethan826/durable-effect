@@ -1,0 +1,65 @@
+== A6 on ordinary Schemas (refused if any member has failures)
+tagged union                     accepted 
+TaggedUnion()                    ERROR Cannot read properties of undefined (reading 'entries')
+NullOr(String)                   accepted 
+UndefinedOr(Int)                 accepted 
+NullishOr(Int)                   REFUSED  member 2: 500/500 e.g. "<undefined>" -> null
+NullOr(Number)                   accepted 
+NullOr(Finite)                   accepted 
+Literals                         accepted 
+Union[String,Int]                accepted 
+Union[String,Number]             REFUSED  member 1: 3/500 e.g. "NaN" -> NaN
+Union[Boolean,String]            accepted 
+Union[Date,String]               REFUSED  member 1: 34/500 e.g. "-1" -> "2001-01-01T05:00:00.000Z"
+Union[String,Date]               REFUSED  member 1: 500/500 e.g. "-129474-09-11T00:40:01.704Z" -> -129474-09-11T00:40:01.704Z
+Union[BigInt,String]             REFUSED  member 1: 32/500 e.g. "-1" -> "-1n"
+Union[String,BigInt]             REFUSED  member 0: 32/500 e.g. "2" -> "2n"
+Union[NumberFromString,String]   REFUSED  member 1: 500/500 e.g. "" -> 0
+NullOr(UndefinedOr(Int))         REFUSED  member 1: 500/500 e.g. null -> "<undefined>"
+recursive tagged                 accepted 
+NullOr(recursive struct)         accepted 
+NullOr(Class)                    accepted 
+NullOr(Option(Int))              accepted 
+Union[{a?},{b?}]                 REFUSED  member 1: 250/500 e.g. {"b":"<undefined>"} -> {}
+
+== unions that can drop a declared field: does A6 see it, and does A3 at run time?
+design's own example     A6: member 0: 0/500 | member 1: 500/500 e.g. {"status":"Wl_i\"oUJvH","chargeId":"\t"} -> {"status":"Wl_i\"oUJvH"}
+                         A3: {"status":"ok","chargeId":"ch_1"} SAVED as {"status":"ok"}
+                         A3 with onExcessProperty error: SAVED as {"status":"ok","chargeId":"ch_1"}
+Literal ok first         A6: member 0: 0/500 | member 1: 0/500
+                         A3: {"status":"ok","chargeId":"ch_1"} SAVED as {"status":"ok"}
+                         A3 with onExcessProperty error: SAVED as {"status":"ok","chargeId":"ch_1"}
+Int code 0 first         A6: member 0: 0/500 | member 1: 0/500
+                         A3: {"code":200,"chargeId":"ch_1"} SAVED as {"code":200}
+                         A3 with onExcessProperty error: SAVED as {"code":200,"chargeId":"ch_1"}
+currency literal first   A6: member 0: 0/500 | member 1: 0/500
+                         A3: {"currency":"USD","amount":5,"chargeId":"ch_1"} SAVED as {"currency":"USD","amount":5}
+                         A3 with onExcessProperty error: SAVED as {"currency":"USD","amount":5,"chargeId":"ch_1"}
+
+== struct with an undeclared property, default and strict
+SAVED as {"status":"ok"} | LOST(threw) Expected no excess property
+
+== P9: valid values, is {lost} false?
+Number NaN                             SAVED as "NaN"
+NaN in struct                          SAVED as {"a":"NaN"}
+-0                                     SAVED as 0
+Unknown NaN                            LOST(threw) Expected JSON value
+Unknown Date                           LOST(threw) Expected JSON value
+Unknown {a: undefined}                 LOST(threw) Expected JSON value
+Unknown plain                          SAVED as {"a":[1]}
+Void given 42                          LOST(compare) null
+Void undefined                         SAVED as null
+Any class                              SAVED as {"a":1}
+ErrorInstance+field                    LOST(compare) {"message":"x","name":"Error"}
+Option(Unknown)                        SAVED as {"_tag":"Some","value":{"a":1}}
+Duration infinity                      SAVED as {"_tag":"Infinity"}
+ReadonlySet of structs, order          SAVED as [{"a":1},{"a":2}]
+HashMap struct key                     SAVED as [[{"a":1},1]]
+URL                                    SAVED as "http://a/"
+RegExp                                 SAVED as {"source":"a","flags":"g"}
+Redacted                               SAVED as "x"
+transform non-injective (Trim, valid)  SAVED as "a"
+Option none in Unknown                 LOST(threw) Expected JSON value
+Tree                                   SAVED as {"v":1,"kids":[{"v":2,"kids":[]}]}
+instanceOf(Foo)                        LOST(threw) Expected JSON value
+declare(isFoo)                         LOST(threw) Expected JSON value

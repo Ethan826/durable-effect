@@ -1,0 +1,20 @@
+mutant=none op=shared 179.6s {"programs":245,"histories":936163,"capped":12,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 25467
+     shared noop noop ensuring  <= CANCEL, b=lost, fin=ok
+     shared noop fail ensuring  <= CANCEL, b=lost, fin=ok
+     shared noop step ensuring  <= CANCEL, b=lost, fin=ok
+     shared noop nest ensuring  <= CANCEL, b=lost, fin=ok
+     shared fail noop ensuring  <= a=lost, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 90415
+     shared noop fail catchCause  <= b=lost
+     shared fail noop catchCause  <= a=lost
+     shared fail fail catchCause  <= b=lost
+     shared fail fail catchCause  <= a=lost
+     shared fail step catchCause  <= a=lost
+-- P5b stopped by another run's violation: 536202
+     shared plain step none  <= b=lost, a=lost
+     shared plain nest none  <= b=lost, a=lost
+     shared step plain none  <= a=lost, b=lost
+     shared nest plain none  <= a=lost, b=lost
+     shared plain step unint  <= b=lost, a=lost
+exit 0

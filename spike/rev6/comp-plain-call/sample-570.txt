@@ -1,0 +1,80 @@
+[restate][2026-12-12T03:20:03.370Z][F1/main][inv_10cZOi9IR4uq52igOBjMODftTLe1z9h3RN] INFO: Starting invocation.
+[restate][2026-12-12T03:20:04.895Z][F1/main][inv_10cZOi9IR4uq52igOBjMODftTLe1z9h3RN] WARN: Error when processing a Restate context operation.
+ Error: force a retry so the journal is replayed
+    at closing (file:///Users/ethan/Desktop/durable-effect/spike/rev6/cancel-before-id/loop/serve.mjs:44:22)
+    at Object.<anonymous> (file:///Users/ethan/Desktop/durable-effect/spike/rev6/cancel-before-id/loop/serve.mjs:60:10)
+    at async HandlerWrapper.invoke (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/types/rpc.js:141:15)
+    at async file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:222:18
+    at async startUserHandler (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:220:2)
+    at async RestateInvokeResponse.process (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:185:4)
+[restate][2026-12-12T03:20:05.529Z][F1/main][inv_10cZOi9IR4uq52igOBjMODftTLe1z9h3RN] WARN: Error when processing a Restate context operation.
+ RestateError: (570) Found a mismatch between the code paths taken during the previous execution and the paths taken during this execution.
+This typically happens when some parts of the code are non-deterministic.
+ - The previous execution ran and recorded the following: 'sleep' (index '4')
+ - The current execution attempts to perform the following: 'send signal'
+Related command: send signal [4]
+    at ensureError (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/types/errors.js:13:83)
+    at ContextImpl.abortAttempt (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/context_impl.js:408:96)
+    at file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:274:10
+    at async PromisesExecutor.doProgress (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:245:3) {
+  code: 570,
+  [cause]: undefined
+}
+[restate][2026-12-12T03:20:06.807Z][F1/main][inv_10cZOi9IR4uq52igOBjMODftTLe1z9h3RN] WARN: Error when processing a Restate context operation.
+ RestateError: (570) Found a mismatch between the code paths taken during the previous execution and the paths taken during this execution.
+This typically happens when some parts of the code are non-deterministic.
+ - The previous execution ran and recorded the following: 'sleep' (index '4')
+ - The current execution attempts to perform the following: 'send signal'
+Related command: send signal [4]
+    at ensureError (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/types/errors.js:13:83)
+    at ContextImpl.abortAttempt (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/context_impl.js:408:96)
+    at file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:274:10
+    at async PromisesExecutor.doProgress (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:245:3) {
+  code: 570,
+  [cause]: undefined
+}
+[restate][2026-12-12T03:21:17.685Z][F1/main][inv_10q8VcPBSltm0tExDoPRX0LSI0F3awYO3m] INFO: Starting invocation.
+[restate][2026-12-12T03:21:19.218Z][F1/main][inv_10q8VcPBSltm0tExDoPRX0LSI0F3awYO3m] WARN: Error when processing a Restate context operation.
+ Error: force a retry so the journal is replayed
+    at closing (file:///Users/ethan/Desktop/durable-effect/spike/rev6/cancel-before-id/loop/serve.mjs:44:22)
+    at Object.<anonymous> (file:///Users/ethan/Desktop/durable-effect/spike/rev6/cancel-before-id/loop/serve.mjs:60:10)
+    at async HandlerWrapper.invoke (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/types/rpc.js:141:15)
+    at async file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:222:18
+    at async startUserHandler (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:220:2)
+    at async RestateInvokeResponse.process (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:185:4)
+[restate][2026-12-12T03:21:19.864Z][F1/main][inv_10q8VcPBSltm0tExDoPRX0LSI0F3awYO3m] WARN: Error when processing a Restate context operation.
+ RestateError: (570) Found a mismatch between the code paths taken during the previous execution and the paths taken during this execution.
+This typically happens when some parts of the code are non-deterministic.
+ - The previous execution ran and recorded the following: 'sleep' (index '4')
+ - The current execution attempts to perform the following: 'send signal'
+Related command: send signal [4]
+    at ensureError (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/types/errors.js:13:83)
+    at ContextImpl.abortAttempt (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/context_impl.js:408:96)
+    at file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:274:10
+    at async PromisesExecutor.doProgress (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:245:3) {
+  code: 570,
+  [cause]: undefined
+}
+[restate][2026-12-12T03:21:20.988Z][F1/main][inv_10q8VcPBSltm0tExDoPRX0LSI0F3awYO3m] WARN: Error when processing a Restate context operation.
+ RestateError: (570) Found a mismatch between the code paths taken during the previous execution and the paths taken during this execution.
+This typically happens when some parts of the code are non-deterministic.
+ - The previous execution ran and recorded the following: 'sleep' (index '4')
+ - The current execution attempts to perform the following: 'send signal'
+Related command: send signal [4]
+    at ensureError (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/types/errors.js:13:83)
+    at ContextImpl.abortAttempt (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/context_impl.js:408:96)
+    at file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:274:10
+    at async PromisesExecutor.doProgress (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/promises.js:245:3) {
+  code: 570,
+  [cause]: undefined
+}
+[restate][2026-12-12T03:19:43.281Z][F1/control][inv_1fS1ARPpv6ix2p3Dsta8zS9vKsMabnAG3A] INFO: Starting invocation.
+[restate][2026-12-12T03:19:44.856Z][F1/control][inv_1fS1ARPpv6ix2p3Dsta8zS9vKsMabnAG3A] WARN: Error when processing a Restate context operation.
+ Error: force a retry so the journal is replayed
+    at closing (file:///Users/ethan/Desktop/durable-effect/spike/rev6/cancel-before-id/loop/serve.mjs:44:22)
+    at Object.<anonymous> (file:///Users/ethan/Desktop/durable-effect/spike/rev6/cancel-before-id/loop/serve.mjs:60:10)
+    at async HandlerWrapper.invoke (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/types/rpc.js:141:15)
+    at async file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:222:18
+    at async startUserHandler (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:220:2)
+    at async RestateInvokeResponse.process (file:///Users/ethan/Desktop/durable-effect/spike/node_modules/@restatedev/restate-sdk/dist/endpoint/handlers/generic.js:185:4)
+[restate][2026-12-26T18:37:17.570Z][XS/saga][inv_1fS1ARPpv6ix2p3Dsta8zS9vKsMabnAG3A] INFO: Invocation suspended

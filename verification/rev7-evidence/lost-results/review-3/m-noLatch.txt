@@ -1,0 +1,26 @@
+mutant=noLatch op=seq 1.4s {"programs":245,"histories":11364,"capped":0,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 147
+     seq noop noop ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop fail ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop step ensuring  <= CANCEL, a=lost, fin=ok
+     seq noop nest ensuring  <= CANCEL, a=lost, fin=ok
+     seq fail noop ensuring  <= CANCEL, a=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 1042
+     seq fail noop catchCause  <= a=lost
+     seq fail fail catchCause  <= a=lost
+     seq fail step catchCause  <= a=lost
+     seq fail nest catchCause  <= a=lost
+     seq fail plain catchCause  <= a=lost
+-- P5b stopped by another run's violation: 3353
+     seq step noop none  <= a=lost, a.r1=lost
+     seq step fail none  <= a=lost, a.r1=lost
+     seq step step none  <= a=lost, a.r1=lost
+     seq step nest none  <= a=lost, a.r1=lost
+     seq step plain none  <= a=lost, a.r1=lost
+-- P6 VIOLATED: 63
+     seq plain noop ensuring  <= a=lost
+     seq plain fail ensuring  <= a=lost
+     seq plain step ensuring  <= a=lost
+     seq plain nest ensuring  <= a=lost
+     seq plain plain ensuring  <= a=lost
+exit 0

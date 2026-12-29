@@ -1,0 +1,22 @@
+570 check: finds exactly the 2 known mismatches
+server restate-server 1.8.1; sdk 1.18.4; node v26.6.0; 2026-12-26T18:39:26Z
+OK   claim   X/retryEnd: 8/8 pass; attempts 2; failed checks {}
+       e.g. ["first cancel","cancel resolved:void","cancel resolved:void","comp resolved:refunded X-retryEnd-0","end"] child success; parent success; HTTP 202,202,202
+OK   claim   X/retryMid: 8/8 pass; attempts 3; failed checks {}
+       e.g. ["first cancel","cancel resolved:void","cancel resolved:void","comp resolved:refunded X-retryMid-0","end"] child success; parent success; HTTP 202,202,202
+OK   claim   X/abandon: 8/8 pass; attempts 2; failed checks {}
+       e.g. ["first cancel","cancel resolved:void","timeout resolved:void","end"] child success; parent success; HTTP 202,202
+OK   claim   XS/suspend: 8/8 pass; attempts 3; failed checks {}
+       e.g. ["first cancel","cancel resolved:void","cancel resolved:void","comp resolved:refunded XS-suspend-0","end"] child success; parent success; HTTP 202,202,202
+OK   control I/retryEnd: 0/4 pass; attempts 2,1; failed checks {"allCancelsSeen":4,"noSendSignal":4,"childOnce":4,"resultDelivered":4,"parentSuccess":1,"attemptsAgree":1,"afterOnce":1}
+       e.g. ["first cancel","cancel CancelledError","comp rejected:409:Cancelled","end"] child [409] Cancelled; parent success; HTTP 202,202,202
+OK   control I/retryMid: 0/4 pass; attempts 2; failed checks {"parentSuccess":4,"allCancelsSeen":4,"noSendSignal":4,"childOnce":4,"resultDelivered":4,"attemptsAgree":4,"afterOnce":4}
+       e.g. ["first cancel","cancel CancelledError","comp rejected:409:Cancelled"] child [409] Cancelled; parent [409] Cancelled; HTTP 202,202,202
+OK   claim   XE/early: 8/8 pass; attempts 2; failed checks {}; schedule reached 8/8
+       e.g. ["first cancel","cancel resolved:void","s1 resolved:void","cancel resolved:void","comp resolved:refunded XE-early-0","end"] child success; parent success; HTTP 202,202,202
+OK   control IE/early: 0/4 pass; attempts 2; failed checks {"allCancelsSeen":4,"noSendSignal":4,"childOnce":4,"resultDelivered":4}; schedule reached 4/4
+       e.g. ["first cancel","cancel CancelledError","s1 resolved:void","comp rejected:409:Cancelled","end"] child [409] Cancelled; parent success; HTTP 202,202,202
+OK   claim   XC/crash: 8/8 pass; attempts 3; failed checks {}
+       e.g. ["first cancel","cancel resolved:void","cancel resolved:void","comp resolved:refunded XC-crash-0","end"] child success; parent success; HTTP 202,202,202
+60 invocations in 64 s
+real process crashes:        8

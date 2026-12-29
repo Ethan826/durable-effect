@@ -1,0 +1,43 @@
+mutant=cancelHits op=detach 8.7s {"programs":320,"histories":106307,"capped":34,"long":0,"stuck":4156,"loops":0,"heldCancels":11299}
+-- C30 VIOLATED: 567
+     detach tstep noop none  <= a=lost, b=ok, CANCEL
+     detach tstep fail none  <= a=lost, b=ok, CANCEL
+     detach tstep step none  <= a=lost, b=ok, CANCEL
+     detach tstep nest none  <= a=lost, b=ok, CANCEL
+     detach tstep plain none  <= a=lost, b=ok, CANCEL
+-- HANG nothing pending, no violation, exit held: 4156
+     detach never noop none  <= a=lost, b=ok
+     detach never fail none  <= a=lost, b=ok
+     detach never step none  <= a=lost, b=ok
+     detach never nest none  <= a=lost, b=ok
+     detach never plain none  <= a=lost, b=ok
+-- INFO a run with a recovery is still awaited when closing begins, invocation completes: 3905
+     detach noop noop none  <= b=ok
+     detach noop fail none  <= b=ok
+     detach noop step none  <= b=ok
+     detach noop nest none  <= b=ok
+     detach fail noop none  <= b=ok
+-- INFO lost, delivered to nobody, invocation completes: 2591
+     detach noop noop ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop fail ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop step ensuring  <= CANCEL, b=lost, fin=ok
+     detach noop nest ensuring  <= CANCEL, b=lost, fin=ok
+     detach fail noop ensuring  <= CANCEL, b=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 19925
+     detach noop fail catchCause  <= b=lost
+     detach fail noop none  <= a=lost, b=ok
+     detach fail fail none  <= a=lost, b=ok
+     detach fail fail catchCause  <= b=lost
+     detach fail step none  <= a=lost, b=ok
+-- P5b stopped by another run's violation: 53741
+     detach noop never none  <= b=lost, a=ok
+     detach noop never none  <= a=ok, b=lost
+     detach fail never none  <= b=lost, a=ok
+     detach fail never none  <= a=ok, b=lost
+     detach step never none  <= b=lost, a=ok
+-- P5b stopped by the root's exit (invocation COMPLETES): 487
+     detach tstep noop none  <= a=lost, b=ok, CANCEL
+     detach tstep fail none  <= a=lost, b=ok, CANCEL
+     detach tstep step none  <= a=lost, b=ok, CANCEL
+     detach tstep nest none  <= a=lost, b=ok, CANCEL
+     detach tstep plain none  <= a=lost, b=ok, CANCEL

@@ -1,0 +1,15 @@
+Fixed before the first run of oracle.mjs.
+Arm  ::= run | rec(run,F) | unint(run) | unint(rec(run,F)) | rec(unint(run),F) | catchCause(run)      (12 arms)
+F    ::= ok | typed failure | a further run "refund"                                                   (3)
+Body ::= op(Arm,Arm), op in { all(concurrency 2), race, andThen, ensuring, shared }                    (5 x 144)
+         shared = one forked run, joined by both arms
+Top  ::= Body | rec(Body,F) | catchCause(Body) | unint(Body)                                           (6)
+Programs: 5 x 144 x 6 = 4320.
+Schedules, exhaustive: every settle order of the open runs, results {lost, ok, typed failure} for body runs and
+{lost, ok} for refund runs, at most one cancel at any point before the root's exit. A run whose fiber stopped waiting
+still settles (retained), also after the root's exit. Before each choice the harness runs all turns, so a result is
+delivered before the next is consumed; reading "consume" (--b2=consume) adds a one-entry look-ahead instead.
+Fibers: Effect 4.1.5's real runtime. Not covered: freeze, deadlines, calls, daemons, loops, more than 2 body runs,
+nested rec deeper than Top/Arm/F, recovery inside a finalizer other than ensuring's second arm.
+Judge (shares no code with the executor's set): delivered = seen by the run's own caller in handler code;
+acked = an F that was handed the run returned success. Spec: the invocation may complete only if delivered - acked is empty.

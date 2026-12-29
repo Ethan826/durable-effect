@@ -1,0 +1,1 @@
+{ generated: 500, lostChargeId: 246, caughtByEquivalence: 0 }

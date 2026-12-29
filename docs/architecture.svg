@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1204 864" width="1204" height="864" role="img" aria-labelledby="t">
+<title id="t">The adapter's layers: Interface at the center, then State, Hooks and Durable, Fibers and Services, Runtime, and the planned Restate executor outside; imports point inward</title>
+<style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+      Helvetica, Arial, sans-serif; fill: #1f2328; }
+    .name { font-size: 15px; font-weight: 600; }
+    .note, .small { font-size: 12px; fill: #59636e; }
+    .ring { stroke: #59636e; stroke-width: 1.5; }
+    .planned { stroke-dasharray: 6 5; }
+    .divider { stroke: #59636e; stroke-width: 1.5; }
+    .arrow { stroke: #1f2328; stroke-width: 2; fill: none; }
+    .arrowhead { fill: #1f2328; }
+    .f0 { fill: #ddf4ff; } .f1 { fill: #dafbe1; } .f2 { fill: #fff8c5; }
+    .f3 { fill: #ffeff7; } .f4 { fill: #f6f8fa; }
+    @media (prefers-color-scheme: dark) {
+      text { fill: #f0f6fc; }
+      .note, .small { fill: #9198a1; }
+      .ring, .divider { stroke: #9198a1; }
+      .arrow { stroke: #f0f6fc; }
+      .arrowhead { fill: #f0f6fc; }
+      .f0 { fill: #0d2a4a; } .f1 { fill: #12361f; } .f2 { fill: #3a3210; }
+      .f3 { fill: #3b1d33; } .f4 { fill: #1e2530; }
+    }
+  </style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="arrowhead" d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>
+<circle class="ring f0 planned" cx="432" cy="432" r="412"/>
+<circle class="ring f4" cx="432" cy="432" r="362"/>
+<circle class="ring f3" cx="432" cy="432" r="312"/>
+<circle class="ring f2" cx="432" cy="432" r="216"/>
+<circle class="ring f1" cx="432" cy="432" r="120"/>
+<circle class="ring f0" cx="432" cy="432" r="70"/>
+<line class="divider" x1="432" y1="216" x2="432" y2="312"/><line class="divider" x1="432" y1="552" x2="432" y2="648"/>
+<line class="divider" x1="432" y1="120" x2="432" y2="216"/><line class="divider" x1="432" y1="648" x2="432" y2="744"/>
+<text x="432" y="424" text-anchor="middle"><tspan class="name" x="432">Interface</tspan><tspan class="note" x="432" dy="16">host interface</tspan></text>
+<text x="432" y="331" text-anchor="middle"><tspan class="name" x="432">State</tspan><tspan class="note" x="432" dy="16">fibers, tokens</tspan></text>
+<text x="264" y="424" text-anchor="middle"><tspan class="name" x="264">Hooks</tspan><tspan class="note" x="264" dy="16">scheduler, guard</tspan></text>
+<text x="600" y="424" text-anchor="middle"><tspan class="name" x="600">Durable</tspan><tspan class="note" x="600" dy="16">durable ops</tspan></text>
+<text x="168" y="424" text-anchor="middle"><tspan class="name" x="168">Fibers</tspan><tspan class="note" x="168" dy="16">registration</tspan></text>
+<text x="696" y="424" text-anchor="middle"><tspan class="name" x="696">Services</tspan><tspan class="note" x="696" dy="16">Clock, Random</tspan></text>
+<text x="432" y="89" text-anchor="middle"><tspan class="name" x="432">Runtime</tspan><tspan class="note" x="432" dy="16">makeAdapter</tspan></text>
+<text x="432" y="39" text-anchor="middle"><tspan class="name" x="432">Executor</tspan><tspan class="note" x="432" dy="16">on Restate (planned)</tspan></text>
+<line class="arrow" x1="717.67" y1="717.67" x2="485.74" y2="485.74" marker-end="url(#head)"/>
+<text class="name" x="904" y="40">Executor</text>
+<text class="small" x="904" y="57">imports Interface, Runtime</text>
+<text class="name" x="904" y="92">Runtime</text>
+<text class="small" x="904" y="109">imports Durable, Fibers, Hooks, Interface,</text>
+<text class="small" x="904" y="126">Services, State</text>
+<text class="name" x="904" y="161">Fibers</text>
+<text class="small" x="904" y="178">imports Hooks, Interface, State</text>
+<text class="name" x="904" y="213">Services</text>
+<text class="small" x="904" y="230">imports Durable, Interface, State</text>
+<text class="name" x="904" y="265">Hooks</text>
+<text class="small" x="904" y="282">imports Interface, State</text>
+<text class="name" x="904" y="317">Durable</text>
+<text class="small" x="904" y="334">imports Interface, State</text>
+<text class="name" x="904" y="369">State</text>
+<text class="small" x="904" y="386">imports Interface</text>
+<text class="name" x="904" y="421">Interface</text>
+<text class="small" x="904" y="438">imports nothing</text>
+<text class="small" x="904" y="497">Every import points inward, and every module</text>
+<text class="small" x="904" y="514">also imports effect. The host is whatever</text>
+<text class="small" x="904" y="531">implements Interface's Host: today the</text>
+<text class="small" x="904" y="548">conformance suite's scripted host</text>
+<text class="small" x="904" y="565">(conformance/host.ts), and later an executor</text>
+<text class="small" x="904" y="582">on @restatedev/restate-sdk that runs the</text>
+<text class="small" x="904" y="599">adapter inside a Restate handler.</text>
+</svg>

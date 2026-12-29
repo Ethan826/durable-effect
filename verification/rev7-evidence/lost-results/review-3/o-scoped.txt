@@ -1,0 +1,20 @@
+mutant=none op=scoped 52.8s {"programs":245,"histories":489639,"capped":4,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 59079
+     scoped noop noop ensuring  <= b=ok, a=lost, fin=ok
+     scoped noop fail ensuring  <= b=ok, a=lost, fin=ok
+     scoped noop step ensuring  <= b=ok, a=lost, fin=ok
+     scoped noop nest ensuring  <= b=ok, a=lost, fin=ok
+     scoped fail noop ensuring  <= b=ok, a=lost, fin=ok
+-- INFO recovery failed, root SUCCEEDS: 84765
+     scoped noop fail catchCause  <= b=lost
+     scoped fail noop none  <= a=lost, b=ok
+     scoped fail fail none  <= a=lost, b=ok
+     scoped fail fail catchCause  <= b=lost
+     scoped fail step none  <= a=lost, b=ok
+-- P5b stopped by another run's violation: 269572
+     scoped plain step none  <= b=lost, a=lost
+     scoped plain nest none  <= b=lost, a=lost
+     scoped step plain none  <= a=lost, b=lost
+     scoped nest plain none  <= a=lost, b=lost
+     scoped plain step unint  <= b=lost, a=lost
+exit 0

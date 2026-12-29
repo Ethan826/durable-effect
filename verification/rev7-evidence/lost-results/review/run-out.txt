@@ -1,0 +1,41 @@
+
+== after 12 s
+bigint             attempts=4 exec={"charge":4} got= done=false :: paused   
+metaNumber         attempts=1 exec={"charge":1} got= done=false :: running   
+metaString         attempts=1 exec={"charge":1} got=terminal done=false :: completed success  
+bigMessage         attempts=4 exec={"charge":4} got= done=false :: paused   
+bytes:limit+1      attempts=1 exec={"charge":1} got=value=1048577 done=false :: completed success  
+bytes:limit+0      attempts=1 exec={"charge":1} got=value=1048576 done=false :: completed success  
+bytes:limit-1      attempts=1 exec={"charge":1} got=value=1048575 done=false :: completed success  
+bytes:limit-8      attempts=1 exec={"charge":1} got=value=1048568 done=false :: completed success  
+bytes:limit-16     attempts=1 exec={"charge":1} got=value=1048560 done=false :: completed success  
+bytes:limit-32     attempts=1 exec={"charge":1} got=value=1048544 done=false :: completed success  
+bytes:limit-64     attempts=1 exec={"charge":1} got=value=1048512 done=false :: completed success  
+bytes:limit-256    attempts=1 exec={"charge":1} got=value=1048320 done=false :: completed success  
+many:1             attempts=1 exec={"r0":1} got=value=900000 done=true :: completed success  
+many:4             attempts=1 exec={"r0":1,"r1":1,"r2":1,"r3":1} got=value=900000 done=true :: completed success  
+nan                attempts=1 exec={"charge":1} got=value={"amount":null} done=false :: completed success  
+forged             attempts=1 exec={"charge":1} got=LOST done=false :: completed success  
+forgedRetryable    attempts=1 exec={"charge":1} got=LOST done=false :: completed success  
+forgedCall         attempts=1 exec={} got=LOST done=false :: completed success  
+lostPause          attempts=4 exec={"charge":1} got=LOST done=false :: paused   
+fixNoFinalizer     attempts=4 exec={"charge":1} got=LOST done=false :: paused   
+fixFinalizer       attempts=4 exec={"charge":1,"releaseHold":1} got=LOST done=false :: paused   
+resume lostPause: 200 
+
+== lostPause after resume
+lostPause          attempts=8 exec={"charge":1} got=LOST done=false :: paused   
+cancel lostPause: 202 
+
+== lostPause after cancel
+lostPause          attempts=12 exec={"charge":1} got=LOST done=false :: paused   
+resume fixNoFinalizer: 200 
+resume fixFinalizer: 200 
+
+== handler changed to catch and refund, then resume
+fixNoFinalizer     attempts=5 exec={"charge":1,"refund":1} got=LOST done=true :: completed success  
+fixFinalizer       attempts=8 exec={"charge":1,"releaseHold":1} got=LOST done=false :: paused   
+kill lostPause: 200 
+
+== lostPause after kill
+lostPause          attempts=12 exec={"charge":1} got=LOST done=false :: completed failure  

@@ -1,0 +1,98 @@
+server: restate-server 1.8.1
+node v26.6.0
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS cancel HTTP 202
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS {"status":"ready","pinned_service_protocol_version":7}
+   0 Command: Input  {"Command":{"Input":{}}}
+   1 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042260894,"completion_id":1}}}
+   2 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042260595,"completion_id":2}}}
+   3 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":2},"result":"Void"}}
+   4 Notification: Signal  {"Notification":{"ty":"Signal","id":{"SignalIndex":1},"result":"Void"}}
+   5 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":1},"result":"Void"}}
+   6 Command: Call  {"Command":{"Call":{"invocation_id":"inv_1hfUNmYntzOM3BQzo0KmMkO1xMXd2Zu1Yl","invocation_target":{"Service":{"
+   7 Notification: CallInvocationId  {"Notification":{"ty":{"Completion":"CallInvocationId"},"id":{"CompletionId":3},"result":"InvocationId"}}
+   8 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042262157,"completion_id":5}}}
+   9 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":5},"result":"Void"}}
+   10 Command: SendSignal  {"Command":{"SendSignal":{"target_invocation_id":"inv_1hfUNmYntzOM3BQzo0KmMkO1xMXd2Zu1Yl","signal_id":{"Index"
+   11 Notification: Call  {"Notification":{"ty":{"Completion":"Call"},"id":{"CompletionId":4},"result":"Failure"}}
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS kill HTTP 200
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT cancel HTTP 202
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT {"status":"completed","completion_result":"success","pinned_service_protocol_version":7}
+   0 Command: Input  {"Command":{"Input":{}}}
+   1 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042267117,"completion_id":1}}}
+   2 Command: Call  {"Command":{"Call":{"invocation_id":"inv_1auUUJv77f806TGRkdhlY6WUTmsdLAUr2V","invocation_target":{"Service":{"
+   3 Notification: CallInvocationId  {"Notification":{"ty":{"Completion":"CallInvocationId"},"id":{"CompletionId":2},"result":"InvocationId"}}
+   4 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042266818,"completion_id":4}}}
+   5 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":4},"result":"Void"}}
+   6 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":1},"result":"Void"}}
+   7 Notification: Signal  {"Notification":{"ty":"Signal","id":{"SignalIndex":1},"result":"Void"}}
+   8 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042268392,"completion_id":5}}}
+   9 Command: SendSignal  {"Command":{"SendSignal":{"target_invocation_id":"inv_1auUUJv77f806TGRkdhlY6WUTmsdLAUr2V","signal_id":{"Index"
+   10 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":5},"result":"Void"}}
+   11 Notification: Call  {"Notification":{"ty":{"Completion":"Call"},"id":{"CompletionId":3},"result":"Failure"}}
+   12 Command: Output  {"Command":{"Output":{"result":"Success"}}}
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 cancel HTTP 202
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 {"status":"completed","completion_result":"success","pinned_service_protocol_version":7}
+   0 Command: Input  {"Command":{"Input":{}}}
+   1 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042273538,"completion_id":1}}}
+   2 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042273239,"completion_id":2}}}
+   3 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":2},"result":"Void"}}
+   4 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":1},"result":"Void"}}
+   5 Notification: Signal  {"Notification":{"ty":"Signal","id":{"SignalIndex":1},"result":"Void"}}
+   6 Command: Call  {"Command":{"Call":{"invocation_id":"inv_1fy9sWvfsbO2192k1Rzaew1gvWSCMaWshz","invocation_target":{"Service":{"
+   7 Notification: CallInvocationId  {"Notification":{"ty":{"Completion":"CallInvocationId"},"id":{"CompletionId":3},"result":"InvocationId"}}
+   8 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042274819,"completion_id":5}}}
+   9 Command: SendSignal  {"Command":{"SendSignal":{"target_invocation_id":"inv_1fy9sWvfsbO2192k1Rzaew1gvWSCMaWshz","signal_id":{"Index"
+   10 Notification: Call  {"Notification":{"ty":{"Completion":"Call"},"id":{"CompletionId":4},"result":"Failure"}}
+   11 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":5},"result":"Void"}}
+   12 Command: Output  {"Command":{"Output":{"result":"Success"}}}
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ cancel HTTP 202
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ {"status":"completed","completion_result":"success","pinned_service_protocol_version":7}
+   0 Command: Input  {"Command":{"Input":{}}}
+   1 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042280053,"completion_id":1}}}
+   2 Command: Call  {"Command":{"Call":{"invocation_id":"inv_1jHs3sIBOnQx4RggHYFx4VLr2NK8jjeV7b","invocation_target":{"Service":{"
+   3 Notification: CallInvocationId  {"Notification":{"ty":{"Completion":"CallInvocationId"},"id":{"CompletionId":2},"result":"InvocationId"}}
+   4 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042279754,"completion_id":4}}}
+   5 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":4},"result":"Void"}}
+   6 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":1},"result":"Void"}}
+   7 Notification: Signal  {"Notification":{"ty":"Signal","id":{"SignalIndex":1},"result":"Void"}}
+   8 Command: Sleep  {"Command":{"Sleep":{"wake_up_time":1797042281329,"completion_id":5}}}
+   9 Command: SendSignal  {"Command":{"SendSignal":{"target_invocation_id":"inv_1jHs3sIBOnQx4RggHYFx4VLr2NK8jjeV7b","signal_id":{"Index"
+   10 Notification: Call  {"Notification":{"ty":{"Completion":"Call"},"id":{"CompletionId":3},"result":"Failure"}}
+   11 Notification: Sleep  {"Notification":{"ty":{"Completion":"Sleep"},"id":{"CompletionId":5},"result":"Void"}}
+   12 Command: Output  {"Command":{"Output":{"result":"Success"}}}
+== handler log
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS attempt=1 start
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS attempt=1 race1 resolved:sleep
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS attempt=1 await2 rejected:CancelledError:409:Cancelled
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS attempt=2 start
+main inv_1dLqkiTOcqzI1Rm7bvu5whdgP4vvFk2qPS attempt=3 start
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT attempt=1 start
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT attempt=1 race1 resolved:sleep
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT attempt=1 await2 rejected:CancelledError:409:Cancelled
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT attempt=2 start
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT attempt=2 race1 resolved:sleep
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT attempt=2 await2 rejected:CancelledError:409:Cancelled
+control inv_1924duopOzGY26UpfxJsEWpShgShwgDnKT attempt=2 end
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 attempt=1 start
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 attempt=1 race1 resolved:sleep
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 attempt=1 await2 rejected:CancelledError:409:Cancelled
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 attempt=2 start
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 attempt=2 race1 resolved:sleep
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 attempt=2 await2 rejected:CancelledError:409:Cancelled
+main inv_1jXg4W89yjnt1iuWZltUMv0xsKfrenN3K3 attempt=2 end
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ attempt=1 start
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ attempt=1 race1 resolved:sleep
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ attempt=1 await2 rejected:CancelledError:409:Cancelled
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ attempt=2 start
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ attempt=2 race1 resolved:sleep
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ attempt=2 await2 rejected:CancelledError:409:Cancelled
+control inv_1aaKxse4o2EC1fHR1OfW1KF2YDgWjsd6zQ attempt=2 end
+== sdk log (mismatch lines)
+ Error: force a retry so the journal is replayed
+ RestateError: (570) Found a mismatch between the code paths taken during the previous execution and the paths taken during this execution.
+  code: 570,
+ RestateError: (570) Found a mismatch between the code paths taken during the previous execution and the paths taken during this execution.
+  code: 570,
+ Error: force a retry so the journal is replayed
+ Error: force a retry so the journal is replayed
+ Error: force a retry so the journal is replayed

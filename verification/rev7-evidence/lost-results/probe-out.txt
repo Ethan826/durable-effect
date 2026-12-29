@@ -1,0 +1,30 @@
+retry3          defect  charges=1 refunds=0 DEFECT reaches root
+retry3          typed   charges=4 refunds=0 typed failure reaches root
+catch           defect  charges=1 refunds=0 DEFECT reaches root
+catch           typed   charges=1 refunds=0 success "swallowed"
+catchTag        defect  charges=1 refunds=0 DEFECT reaches root
+catchTag        typed   charges=1 refunds=0 success "swallowed"
+orElseSucceed   defect  charges=1 refunds=0 DEFECT reaches root
+orElseSucceed   typed   charges=1 refunds=0 success "swallowed"
+option          defect  charges=1 refunds=0 DEFECT reaches root
+option          typed   charges=1 refunds=0 success {"_id":"Option","_tag":"None"}
+ignore          defect  charges=1 refunds=0 DEFECT reaches root
+ignore          typed   charges=1 refunds=0 success undefined
+result          defect  charges=1 refunds=0 DEFECT reaches root
+result          typed   charges=1 refunds=0 success {"_id":"Result","_tag":"Failure","failure":{"_tag":"ResultLo
+exit            defect  charges=1 refunds=0 success {"_id":"Exit","_tag":"Failure","cause":{"_id":"Cause","reaso
+exit            typed   charges=1 refunds=0 success {"_id":"Exit","_tag":"Failure","cause":{"_id":"Cause","reaso
+race            defect  charges=1 refunds=0 success "other"
+race            typed   charges=1 refunds=0 success "other"
+raceFirst       defect  charges=1 refunds=0 DEFECT reaches root
+raceFirst       typed   charges=1 refunds=0 typed failure reaches root
+all2            defect  charges=1 refunds=0 DEFECT reaches root
+all2            typed   charges=1 refunds=0 typed failure reaches root
+forkNotJoined   defect  charges=1 refunds=0 success "done"
+forkNotJoined   typed   charges=1 refunds=0 success "done"
+acquireRelease  defect  charges=1 refunds=0 DEFECT reaches root
+acquireRelease  typed   charges=1 refunds=0 typed failure reaches root
+ensuring        defect  charges=1 refunds=1 DEFECT reaches root
+ensuring        typed   charges=1 refunds=1 typed failure reaches root
+catchDefect     defect  charges=1 refunds=1 success "refunded"
+catchDefect     typed   charges=1 refunds=0 typed failure reaches root

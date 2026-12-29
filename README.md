@@ -39,6 +39,28 @@ durable code.
 Issue [#1](https://github.com/Ethan826/durable-effect/issues/1) has the full rule,
 its bounds and the oracle results behind it.
 
+## Architecture
+
+![The adapter's layers as rings, from the host interface at the center out to the planned Restate executor](docs/architecture.svg)
+
+The adapter in `src/adapter/` runs Effect code under a host, through the
+runtime interface described in issue #37. In the drawing each ring is a
+layer of files, and a layer imports only from the layers inside it.
+`Interface` defines that interface: the ids, durable operations, outcomes and
+events that pass between the adapter and its host, and the `Host` type the host
+implements. `makeAdapter`, in `Runtime`, builds the adapter from the other
+layers. Today the conformance suite's scripted host (`conformance/host.ts`)
+drives the adapter. The executor that will drive it inside a Restate
+handler is not written yet.
+
+`scripts/diagram/architecture.ts` lists the drawing's layers, and its test
+fails when the drawing and the adapter's imports do not match. After changing the
+layers, regenerate the drawing:
+
+```sh
+bun scripts/diagram/architecture.ts > docs/architecture.svg
+```
+
 ## Repository layout
 
 | Path | What it holds |

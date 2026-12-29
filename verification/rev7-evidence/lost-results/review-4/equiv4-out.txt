@@ -1,0 +1,5 @@
+direct       derived equivalence: true | union case replaced: false
+ReadonlySet  derived equivalence: true | union case replaced: false
+ReadonlyMap  derived equivalence: true | union case replaced: false
+Option       derived equivalence: true | union case replaced: false
+Array        derived equivalence: true | union case replaced: false

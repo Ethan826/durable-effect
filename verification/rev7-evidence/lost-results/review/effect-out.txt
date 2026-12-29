@@ -1,0 +1,42 @@
+== shapes
+sandbox+retry3                         charges=4 refunds=0 Fail:Cause([Die(Error: lost)])  hasDies=false
+catchCause->fallback                   charges=1 refunds=0 SUCCESS "fallback"
+ignoreCause                            charges=1 refunds=0 SUCCESS undefined
+eventually                             charges=1 refunds=0 Die:lost  hasDies=true
+retryOrElse                            charges=1 refunds=0 Die:lost  hasDies=true
+matchCause                             charges=1 refunds=0 SUCCESS "handled"
+firstSuccessOf[charge,charge]          charges=1 refunds=0 Die:lost  hasDies=true
+raceAll                                charges=1 refunds=0 SUCCESS "other"
+race(charge,charge)                    charges=2 refunds=0 Die:lost + Die:lost  hasDies=true
+raceFirst other wins                   charges=0 refunds=0 SUCCESS "other"
+partition                              charges=1 refunds=0 Die:lost  hasDies=true
+validate                               charges=1 refunds=0 Die:lost  hasDies=true
+all mode result                        charges=1 refunds=0 Die:lost  hasDies=true
+timeout                                charges=1 refunds=0 Die:lost  hasDies=true
+fork+await exit                        charges=1 refunds=0 SUCCESS "done"
+finalizer dies, body ok                charges=1 refunds=0 Die:lost  hasDies=true
+finalizer dies, body fails             charges=1 refunds=0 Die: + Die:lost  hasDies=true
+finalizer dies, body fails, caught     charges=1 refunds=0 Die: + Die:lost  hasDies=true
+release dies, use ok                   charges=1 refunds=0 Die:lost  hasDies=true
+release dies, use fails, caught        charges=1 refunds=0 Die: + Die:lost  hasDies=true
+2 releases, last-added dies            charges=1 refunds=1 Die:lost  hasDies=true
+charge lost, then ensuring refund ok   charges=1 refunds=1 Die:lost  hasDies=true
+charge x + catch typed around both     charges=1 refunds=0 Die:lost  hasDies=true
+== root interrupted while the charge finishes in an uninterruptible region, then is lost
+uninterruptible                        charges=1 refunds=0 Die:lost + Interrupt: + Interrupt:  hasDies=true
+acquireRelease                         charges=1 refunds=0 Die:lost + Interrupt: + Interrupt:  hasDies=true
+interrupted finalizer                  charges=1 refunds=0 Interrupt: + Die:lost + Interrupt:  hasDies=true
+== encode: does Schema encoding throw or lose silently, then JSON.stringify
+Number NaN                             encoded, JSON={"amount":null}
+Number Infinity                        encoded, JSON={"amount":null}
+toCodecJson Number NaN                 encoded, JSON={"amount":"NaN"}
+Void undefined                         encoded, JSON=undefined
+Void given 42                          encoded, JSON=undefined
+BigInt (type side)                     THREW Do not know how to serialize a BigInt
+Unknown fn                             encoded, JSON={}
+Unknown Option                         encoded, JSON={"_id":"Option","_tag":"Some","value":1}
+excess property                        encoded, JSON={"a":1}
+String lone surrogate                  encoded, JSON="\ud800"
+lone surrogate UTF-8 round trip equal: false | 'é€😀' length 4 bytes 9
+== round trip at build versus runtime: decode is stricter than encode for one rare value
+10.25 -> "10.25" -> 10.25 ; 1.005 -> "1.00" -> 1

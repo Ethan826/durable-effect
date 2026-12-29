@@ -1,0 +1,3 @@
+F1 recover around each join        refunds 2 SUCCESS
+recovery inside the run            refunds 1 SUCCESS
+F4 union value comes back as {"status":"ok"} equivalent: true

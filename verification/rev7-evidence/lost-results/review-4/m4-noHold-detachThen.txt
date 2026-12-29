@@ -1,0 +1,37 @@
+mutant=noHold op=detachThen 1.9s {"programs":320,"histories":21662,"capped":0,"long":0,"stuck":0,"loops":0,"heldCancels":0}
+-- INFO a run with a recovery is still awaited when closing begins, invocation completes: 2646
+     detachThen noop noop none  <= w=ok
+     detachThen noop fail none  <= w=ok
+     detachThen noop step none  <= w=ok
+     detachThen noop nest none  <= w=ok
+     detachThen fail noop none  <= w=ok
+-- INFO defect without a lost-result violation: 3418
+     detachThen step noop none  <= a=lost, w=ok
+     detachThen step fail none  <= a=lost, w=ok
+     detachThen step step none  <= a=lost, w=ok
+     detachThen step nest none  <= a=lost, w=ok
+     detachThen nest noop none  <= a=lost, w=ok
+-- INFO recovery failed, root SUCCEEDS: 1518
+     detachThen fail noop none  <= a=lost, w=ok
+     detachThen fail fail none  <= a=lost, w=ok
+     detachThen fail step none  <= a=lost, w=ok
+     detachThen fail nest none  <= a=lost, w=ok
+     detachThen fail plain none  <= a=lost, w=ok
+-- P5b stopped by another run's violation: 3303
+     detachThen step noop none  <= a=lost, a.r1=lost
+     detachThen step fail none  <= a=lost, a.r1=lost
+     detachThen step step none  <= a=lost, a.r1=lost
+     detachThen step nest none  <= a=lost, a.r1=lost
+     detachThen step plain none  <= a=lost, a.r1=lost
+-- P5b stopped by the root's exit (invocation COMPLETES): 516
+     detachThen tstep noop none  <= a=lost, w=ok
+     detachThen tstep fail none  <= a=lost, w=ok
+     detachThen tstep step none  <= a=lost, w=ok
+     detachThen tstep nest none  <= a=lost, w=ok
+     detachThen tstep plain none  <= a=lost, w=ok
+-- P5b stopped by the root's exit (invocation is a defect): 4095
+     detachThen step noop none  <= a=lost, w=ok
+     detachThen step fail none  <= a=lost, w=ok
+     detachThen step step none  <= a=lost, w=ok
+     detachThen step nest none  <= a=lost, w=ok
+     detachThen nest noop none  <= a=lost, w=ok

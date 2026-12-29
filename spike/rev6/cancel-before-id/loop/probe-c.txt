@@ -1,0 +1,64 @@
+probe c; server: restate-server 1.8.1; sdk 1.18.4; node v26.6.0; started 2026-12-12T03:13:55Z
+
+-- X/ignore cancels at [300] ms (HTTP 202); took 4029 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["call resolved:\"worked 2000\"","run resolved:\"ran\"","sleep resolved:void"]
+   journal: 0 C:Input, 1 C:Call, 2 N:CallInvocationId, 3 N:Signal, 4 N:Call, 5 C:Run(slow), 6 N:Run, 7 C:Sleep, 8 N:Sleep, 9 C:Output
+   child Work/work completed success 
+
+-- X/burst cancels at [200,500] ms (HTTP 202,409); took 4490 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["sleep1000 resolved:void","raceA rejected:TerminalError:409:explicit cancel","raceB resolved:void","raceC resolved:void"]
+   journal: 0 C:Input, 1 C:Sleep, 2 N:Signal, 3 N:Sleep, 4 C:Sleep, 5 C:Sleep, 6 N:Sleep, 7 N:Sleep, 8 C:Sleep, 9 N:Sleep, 10 C:Output
+
+-- X/previous cancels at [1000] ms (HTTP 202); took 4002 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["done resolved:\"worked 1\"","race rejected:TerminalError:409:explicit cancel","cancelPreviousCalls#1 resolved:[\"inv\",\"inv\"]","cancelPreviousCalls#2 resolved:[]","pending rejected:TerminalError:409:Cancelled"]
+   journal: 0 C:Input, 1 C:Call, 2 N:CallInvocationId, 3 N:Call, 4 C:Call, 5 N:CallInvocationId, 6 N:Signal, 7 C:SendSignal, 8 C:SendSignal, 9 N:Call, 10 C:Output
+   child Work/work completed success 
+   child Work/work completed failure [409] Cancelled
+
+-- X/member cancels at [300] ms (HTTP 202); took 3986 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["race rejected:TerminalError:409:explicit cancel","sleep resolved:void"]
+   journal: 0 C:Input, 1 C:Sleep, 2 N:Signal, 3 C:Sleep, 4 N:Sleep, 5 C:Output
+
+-- I/ignore cancels at [300] ms (HTTP 202); took 4004 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["call rejected:CancelledError:409:Cancelled","run resolved:\"ran\"","sleep resolved:void"]
+   journal: 0 C:Input, 1 C:Call, 2 N:CallInvocationId, 3 N:Signal, 4 C:SendSignal, 5 C:Run(slow), 6 N:Call, 7 N:Run, 8 C:Sleep, 9 N:Sleep, 10 C:Output
+   child Work/work completed failure [409] Cancelled
+
+-- I/burst cancels at [200,500] ms (HTTP 202,409); took 4487 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["sleep1000 rejected:CancelledError:409:Cancelled","raceA resolved:void","raceB resolved:void","raceC resolved:void"]
+   journal: 0 C:Input, 1 C:Sleep, 2 N:Signal, 3 C:Sleep, 4 N:Sleep, 5 C:Sleep, 6 N:Sleep, 7 N:Sleep, 8 C:Sleep, 9 N:Sleep, 10 C:Output
+
+-- I/previous cancels at [1000] ms (HTTP 202); took 3969 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["done resolved:\"worked 1\"","race rejected:CancelledError:409:Cancelled","cancelPreviousCalls#1 resolved:[]","cancelPreviousCalls#2 resolved:[]","pending rejected:TerminalError:409:Cancelled"]
+   journal: 0 C:Input, 1 C:Call, 2 N:CallInvocationId, 3 N:Call, 4 C:Call, 5 N:CallInvocationId, 6 N:Signal, 7 C:SendSignal, 8 C:SendSignal, 9 N:Call, 10 C:Output
+   child Work/work completed success 
+   child Work/work completed failure [409] Cancelled
+
+-- I/member cancels at [300] ms (HTTP 202); took 4032 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["race rejected:CancelledError:409:Cancelled","sleep resolved:void"]
+   journal: 0 C:Input, 1 C:Sleep, 2 N:Signal, 3 C:Sleep, 4 N:Sleep, 5 C:Output
+
+-- X/member cancels at [] ms (HTTP ); took 3971 ms; {"status":"completed","completion_result":"success"}
+   output HTTP 200: ["race resolved:void","sleep resolved:void"]
+   journal: 0 C:Input, 1 C:Sleep, 2 N:Sleep, 3 C:Sleep, 4 N:Sleep, 5 C:Output
+
+== handler log
+effect inv_1b2zkQ23CjI217Z99ojG0msiwLUoPiB0Pf
+inv_1dgAFfxmIJdw1iGAjoVTgmX9SRBEhmt0hf ignore call resolved:"worked 2000" | run resolved:"ran" | sleep resolved:void
+inv_15aTMsN1FIyS5D5yVpcCUz2AfdPgHDJSIC burst sleep1000 resolved:void | raceA rejected:TerminalError:409:explicit cancel | raceB resolved:void | raceC resolved:void
+effect inv_10myLpdhs6sU4Qar97N8Oya2ZTS0uMWTId
+effect inv_1avlrP4kW16u6XI5hOqZjJq6ueJBfesQGB
+inv_10IVIjM8pA9V0ZV3Lizj23PR7rL3BlWR8H previous done resolved:"worked 1" | race rejected:TerminalError:409:explicit cancel | cancelPreviousCalls#1 resolved:["inv","inv"] | cancelPreviousCalls#2 resolved:[] | pending rejected:TerminalError:409:Cancelled
+inv_10CMLYohv5Hd2P9QyXCptE5rS1B9XDXyyn member race rejected:TerminalError:409:explicit cancel | sleep resolved:void
+effect inv_177xOrNB5MOc3ea5oVQOfxdW107aFtNhLP
+inv_1bNsYOX5zgR92aRwremGAKHYGyMthDJSrI ignore call rejected:CancelledError:409:Cancelled | run resolved:"ran" | sleep resolved:void
+inv_1f9vEHSGeJeg7E1QGEF2ooRDxEIWaFQEQb burst sleep1000 rejected:CancelledError:409:Cancelled | raceA resolved:void | raceB resolved:void | raceC resolved:void
+effect inv_1f28e24BgWjq7rrwt2R0J3Vi44xIaVLGsV
+effect inv_1lSB1QOYumW64XYvmUx40xYNew0EO8N54Z
+inv_125h55dIDTs46WPOI9YWi6Q9SDN6P8sNFi previous done resolved:"worked 1" | race rejected:CancelledError:409:Cancelled | cancelPreviousCalls#1 resolved:[] | cancelPreviousCalls#2 resolved:[] | pending rejected:TerminalError:409:Cancelled
+inv_1gkMGShJvb1f1oygzeBnjYIk8zE2tivwTm member race rejected:CancelledError:409:Cancelled | sleep resolved:void
+inv_1g2PnnFcHJwx4F0JYEkQiZbJcPVg36GrGU member race resolved:void | sleep resolved:void
+== sdk log WARN/ERROR head lines
+   1  WARN: Accepting requests without validating request signatures; handler access must be restricted
+   3 [Work/work][inv] WARN: Error when processing a Restate context operation.
+== server log WARN/ERROR

@@ -9,7 +9,7 @@ import type {
 } from "../../src/adapter/Interface.ts";
 import { makeAdapter } from "../../src/adapter/Runtime.ts";
 
-// The expected values below are written out by hand from Effect 4.1.5's
+// The expected values below are written out by hand from Effect 4.2.2's
 // own layout (effect/src/Random.ts:611-627): a double is 21 bits of the
 // first draw over 32 bits of the second, divided by 2^53, and an int is
 // that double scaled onto the safe integers.

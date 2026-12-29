@@ -1,0 +1,6 @@
+# node tier.mjs 2 2 2 8 2000000 main, at 4efecf6, 2026-12-11, local (macOS arm64, Node v26.6.0)
+== tier main, bounds {"fibers":2,"statements":2,"ops":2}: 1052 programs, 5243596 nodes, 19892345 leaves, 306 s on 8 workers
+over the node cap: 0
+boundaries: {"end:ended":11421304,"end:killed":3933562,"end:crashed":11421304,"cancel:duringSample":6229368,"cancel:twice":14298259,"end:output":4765254,"outcome:success":4639882,"replay":17045171,"end:suspended":3926473,"run:retained":19601987,"run:unstartedRetained":19514178,"closing:wait":19425799,"cancel:afterRootExit":16407306,"outcome:terminal":69847,"outcome:cancelled":55120,"end:retry":25736,"deadline:fired":150675,"freeze":27114,"sleep:overlap":240,"sleep:chain":903,"violation:refusedAtClosing":405,"outcome:defect":405,"uninterruptible:issued":30125}
+TIER PASSES
+searched 314 representatives for 1052 programs

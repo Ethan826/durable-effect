@@ -1,0 +1,29 @@
+rec=literal mutant=ackOnStart b2=deliver op=all ops {"programs":4320,"histories":189709,"N4":33580,"stuck":0,"converse":0,"doubleF":488,"silent":22278,"N5":0,"strandedRecoverable":4489}
+-- silent
+   race(a,b)  <= a=ok, b=lost lost, told to nobody: b
+   race(a,b)  <= b=ok, a=lost lost, told to nobody: a
+   all(a,b)  <= a=fail, b=lost lost, told to nobody: b
+   all(a,b)  <= b=fail, a=lost lost, told to nobody: a
+   seq(a,b)  <= CANCEL, a=lost lost, told to nobody: a
+   all(a,b)  <= a=ok, CANCEL, b=lost lost, told to nobody: b
+-- N4
+   rec(seq(a,b),fail)  <= a=lost unacked=a
+   seq(rec(a,fail),b)  <= a=lost unacked=a
+   rec(shared(S,S),fail)  <= a=lost unacked=a
+   shared(rec(S,fail),S)  <= a=lost unacked=a
+   rec(all(a,b),fail)  <= a=lost, b=ok unacked=a
+   rec(all(a,b),fail)  <= a=ok, b=lost unacked=b
+-- strandedRecoverable
+   rec(race(a,b),ok)  <= a=lost, b=ok set=a
+   rec(race(a,b),ok)  <= b=lost, a=ok set=b
+   rec(ens(a,b),ok)  <= a=lost, b=fail set=a
+   rec(ens(a,b),ok)  <= a=fail, b=lost set=b
+   rec(race(a,b),ok)  <= a=lost, b=fail set=a
+   rec(race(a,b),ok)  <= a=fail, b=lost set=b
+-- doubleF
+   rec(shared(rec(S,ok),S),ok)  <= a=lost pauses=false
+   shared(rec(S,ok),rec(S,ok))  <= a=lost pauses=false
+   rec(shared(S,unint(rec(S,ok))),ok)  <= a=lost pauses=false
+   catch(shared(rec(S,ok),rec(S,ok)))  <= a=lost pauses=false
+   unint(shared(rec(S,ok),rec(S,ok)))  <= a=lost pauses=false
+   rec(shared(rec(S,ok),unint(S)),ok)  <= a=lost pauses=false

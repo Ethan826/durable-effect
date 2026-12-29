@@ -1,0 +1,32 @@
+Fixed before the first run of oracle3.mjs (2026-12-27).
+Leaf  ::= plain (no onResultLost) | rec(F)            recovery F, part of the run, uninterruptible from delivery
+F     ::= noop | fail (typed failure) | step (one durable step) | step2 (two durable steps, then done)
+        | tstep (a durable step under a race with a durable timer) | nest (a step that itself has rec(step))
+Body  ::= op(Leaf_a, Leaf_b), op in { all (concurrency 2), race, raceFirst, seq (a then b), timeout (a against a durable
+          timer, then b), shared (a forked child running a, joined twice; b beside it), cached (Effect.cached a, read twice;
+          b beside it), detach (a in forkDetach, then b), child (a in forkChild, unjoined, then b), scoped (a in forkScoped, then b) }
+Top   ::= Body | sandboxRetry1(Body) | catchCause(Body) | ensuring(Body, durable step) | uninterruptible(Body)
+Programs: 7 x 7 leaves x 10 ops x 5 tops = 2450.
+Results: body runs {ok, lost}; recovery steps {ok, lost, terminal}; timers and the ensuring step {ok}.
+Schedules, exhaustive: every order in which the open operations' results are consumed, one result per turn, and at most one
+cancel at every turn boundary before the root's exit. Result of a run whose fiber stopped waiting is consumed and dropped.
+Every history is executed from the start over its journal (stateless search). Handler fibers run on Effect 4.1.5's real
+runtime under a synchronous first-in first-out scheduler, one queue, drained every turn (revision 5 rule 1).
+Closing (rule 7): at the root's exit or the first violation the executor latches, delivers nothing, interrupts every live
+fiber, refuses durable starts with a defect. A fiber live after the queue empties makes the exit a defect.
+Bounds: at most 16 consumed entries a history, 60000 histories a program (a program that hits either is counted).
+Judge: reads only the trace written by handler code and by consumption, never the executor's state:
+  P4  a lost record consumed while the caller of that run still waited: recovery started, or the invocation did not complete.
+  P5a recovery starts at most once per run command.
+  P5b a recovery that started reaches its own end (success or its own failure), unless a VIOLATION or a CUT is reported.
+      Reported by cause: stopped by another run's violation; stopped by the root's exit.
+  P6  no command is issued after the violation.
+  INFO recovery failed and the invocation completed anyway (nobody told).
+Not covered: freeze, closures' executions (model3.mjs does), calls, crashes, clock, more than 2 body runs, loops.
+Mutants: interruptible (recovery without the mask), perWait (recovery attached to each join, not to the run),
+  deliverDefect (B1a delivers a defect instead of closing), noLatch (closing still issues commands), swallow (B1a drops the record,
+  delivers success).
+
+Change after the first run (judge only; grammar and bounds unchanged): a recovery that ended interrupted BEFORE the root's exit or the violation
+is now labelled 'VIOLATED by a cancel, race or sibling'; the first version filed it under the later exit. First script: oracle3-first.mjs,
+its output for the interruptible mutant: m-interruptible.txt; the new one: m2-*.txt and o2-*.txt.

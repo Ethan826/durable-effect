@@ -1,0 +1,20 @@
+┌─────────┬───────┬──────────┬───────────┬──────────┬───────────┬───────────────────────────┬──────────────────────┬───────────────────┬────────────────────────┐
+│ (index) │ wait  │ gate     │ interrupt │ order    │ histories │ maxExecutionsOfOneSibling │ entersAfterViolation │ okSiblingRunTwice │ unexplainedAbortRecord │
+├─────────┼───────┼──────────┼───────────┼──────────┼───────────┼───────────────────────────┼──────────────────────┼───────────────────┼────────────────────────┤
+│ 0       │ true  │ 'open'   │ true      │ 'settle' │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 1       │ true  │ 'open'   │ true      │ 'M2'     │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 2       │ true  │ 'open'   │ false     │ 'settle' │ 72        │ 70                        │ 64                   │ 8                 │ 0                      │
+│ 3       │ true  │ 'open'   │ false     │ 'M2'     │ 72        │ 70                        │ 64                   │ 0                 │ 0                      │
+│ 4       │ true  │ 'closed' │ true      │ 'settle' │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 5       │ true  │ 'closed' │ true      │ 'M2'     │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 6       │ true  │ 'closed' │ false     │ 'settle' │ 72        │ 1                         │ 0                    │ 0                 │ 0                      │
+│ 7       │ true  │ 'closed' │ false     │ 'M2'     │ 72        │ 1                         │ 0                    │ 0                 │ 0                      │
+│ 8       │ false │ 'open'   │ true      │ 'settle' │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 9       │ false │ 'open'   │ true      │ 'M2'     │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 10      │ false │ 'open'   │ false     │ 'settle' │ 72        │ 70                        │ 70                   │ 40                │ 0                      │
+│ 11      │ false │ 'open'   │ false     │ 'M2'     │ 72        │ 70                        │ 70                   │ 40                │ 0                      │
+│ 12      │ false │ 'closed' │ true      │ 'settle' │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 13      │ false │ 'closed' │ true      │ 'M2'     │ 72        │ 1                         │ 0                    │ 0                 │ 70                     │
+│ 14      │ false │ 'closed' │ false     │ 'settle' │ 72        │ 1                         │ 0                    │ 0                 │ 0                      │
+│ 15      │ false │ 'closed' │ false     │ 'M2'     │ 72        │ 1                         │ 0                    │ 0                 │ 0                      │
+└─────────┴───────┴──────────┴───────────┴──────────┴───────────┴───────────────────────────┴──────────────────────┴───────────────────┴────────────────────────┘

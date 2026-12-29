@@ -1,0 +1,20 @@
+mutant=none op=timeout 13.3s {"programs":245,"histories":98501,"capped":0,"long":0,"stuck":0,"loops":0}
+-- INFO lost, delivered to nobody, invocation completes: 46700
+     timeout noop noop none  <= timer=ok, a=lost, b=ok
+     timeout noop fail none  <= timer=ok, a=lost, b=ok
+     timeout noop step none  <= timer=ok, a=lost, b=ok
+     timeout noop nest none  <= timer=ok, a=lost, b=ok
+     timeout fail noop none  <= timer=ok, a=lost, b=ok
+-- INFO recovery failed, root SUCCEEDS: 19123
+     timeout fail noop catchCause  <= a=lost
+     timeout fail fail catchCause  <= a=lost
+     timeout fail step catchCause  <= a=lost
+     timeout fail nest catchCause  <= a=lost
+     timeout fail plain catchCause  <= a=lost
+-- P5b stopped by another run's violation: 34351
+     timeout step noop none  <= a=lost, a.r1=lost
+     timeout step fail none  <= a=lost, a.r1=lost
+     timeout step step none  <= a=lost, a.r1=lost
+     timeout step nest none  <= a=lost, a.r1=lost
+     timeout step plain none  <= a=lost, a.r1=lost
+exit 0

@@ -1,3 +1,411 @@
+== ClockRule.Lemmas.NoDup_snoc
+Closed under the global context
+== ClockRule.Lemmas.T_mono
+Closed under the global context
+== ClockRule.Lemmas.after_mono
+Closed under the global context
+== ClockRule.Lemmas.after_step
+Closed under the global context
+== ClockRule.Lemmas.bound_step
+Closed under the global context
+== ClockRule.Lemmas.chain_final
+Closed under the global context
+== ClockRule.Lemmas.chain_run
+Closed under the global context
+== ClockRule.Lemmas.chain_step_credit
+Closed under the global context
+== ClockRule.Lemmas.chain_step_issue
+Closed under the global context
+== ClockRule.Lemmas.chain_step_ok
+Closed under the global context
+== ClockRule.Lemmas.clock_step
+Closed under the global context
+== ClockRule.Lemmas.closed_form
+Closed under the global context
+== ClockRule.Lemmas.credited_link
+Closed under the global context
+== ClockRule.Lemmas.credits_mono
+Closed under the global context
+== ClockRule.Lemmas.credits_succ
+Closed under the global context
+== ClockRule.Lemmas.deadline_bound
+Closed under the global context
+== ClockRule.Lemmas.delivered_total
+Closed under the global context
+== ClockRule.Lemmas.depth_at
+Closed under the global context
+== ClockRule.Lemmas.depth_le_credits_below
+Closed under the global context
+== ClockRule.Lemmas.depth_succ
+Closed under the global context
+== ClockRule.Lemmas.depth_upto_app
+Closed under the global context
+== ClockRule.Lemmas.depth_upto_extends
+Closed under the global context
+== ClockRule.Lemmas.depth_zero
+Closed under the global context
+== ClockRule.Lemmas.erase_run
+Closed under the global context
+== ClockRule.Lemmas.erase_step_dropped
+Closed under the global context
+== ClockRule.Lemmas.erase_step_kept
+Closed under the global context
+== ClockRule.Lemmas.filter_firstn_succ
+Closed under the global context
+== ClockRule.Lemmas.filter_removed
+Closed under the global context
+== ClockRule.Lemmas.filter_snoc_dropped
+Closed under the global context
+== ClockRule.Lemmas.filter_snoc_kept
+Closed under the global context
+== ClockRule.Lemmas.find_link_in
+Closed under the global context
+== ClockRule.Lemmas.find_link_kept
+Closed under the global context
+== ClockRule.Lemmas.firstn_snoc
+Closed under the global context
+== ClockRule.Lemmas.in_firstn_nth
+Closed under the global context
+== ClockRule.Lemmas.in_map_remove
+Closed under the global context
+== ClockRule.Lemmas.inject_le
+Closed under the global context
+== ClockRule.Lemmas.last_cons_default
+Closed under the global context
+== ClockRule.Lemmas.last_nth
+Closed under the global context
+== ClockRule.Lemmas.lead_mono
+Closed under the global context
+== ClockRule.Lemmas.lead_nonneg
+Closed under the global context
+== ClockRule.Lemmas.link_fits_extend
+Closed under the global context
+== ClockRule.Lemmas.max_list_app
+Closed under the global context
+== ClockRule.Lemmas.max_list_in
+Closed under the global context
+== ClockRule.Lemmas.mem_id_in
+Closed under the global context
+== ClockRule.Lemmas.mem_id_sub
+Closed under the global context
+== ClockRule.Lemmas.nth_error_below
+Closed under the global context
+== ClockRule.Lemmas.nth_error_extend
+Closed under the global context
+== ClockRule.Lemmas.nth_error_lt
+Closed under the global context
+== ClockRule.Lemmas.nth_error_snoc
+Closed under the global context
+== ClockRule.Lemmas.peak_succ
+Closed under the global context
+== ClockRule.Lemmas.peak_witness
+Closed under the global context
+== ClockRule.Lemmas.qmax_le
+Closed under the global context
+== ClockRule.Lemmas.reading_bound
+Closed under the global context
+== ClockRule.Lemmas.reading_le_after
+Closed under the global context
+== ClockRule.Lemmas.remove_link_absent
+Closed under the global context
+== ClockRule.Lemmas.remove_link_filter
+Closed under the global context
+== ClockRule.Lemmas.remove_link_in
+Closed under the global context
+== ClockRule.Lemmas.remove_link_nodup
+Closed under the global context
+== ClockRule.Lemmas.row_ok_extend
+Closed under the global context
+== ClockRule.Lemmas.rows_good_of
+Closed under the global context
+== ClockRule.Lemmas.rows_good_snoc
+Closed under the global context
+== ClockRule.Lemmas.run_good
+Closed under the global context
+== ClockRule.Lemmas.run_inv_count
+Closed under the global context
+== ClockRule.Lemmas.run_prefix
+Closed under the global context
+== ClockRule.Lemmas.run_sample
+Closed under the global context
+== ClockRule.Lemmas.run_step
+Closed under the global context
+== ClockRule.Lemmas.shown_first
+Closed under the global context
+== ClockRule.Lemmas.step_made
+Closed under the global context
+== ClockRule.Lemmas.sumZ_snoc
+Closed under the global context
+== ClockRule.Lemmas.timed_bound_below
+Closed under the global context
+== ClockRule.Lemmas.total_ok_credit
+Closed under the global context
+== ClockRule.NonVacuity.C10_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C11_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C12_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C12a_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C13_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C14_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C15_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C16_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C1_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C2_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C2_sources
+Closed under the global context
+== ClockRule.NonVacuity.C3_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C4_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C5_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C6_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C7_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C8_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.C9_inhabited
+Closed under the global context
+== ClockRule.NonVacuity.control_chain_link_after_delivery
+Closed under the global context
+== ClockRule.NonVacuity.control_chain_no_owner
+Closed under the global context
+== ClockRule.NonVacuity.control_chain_overcut
+Closed under the global context
+== ClockRule.NonVacuity.control_chain_released
+Closed under the global context
+== ClockRule.NonVacuity.control_chain_two_pending
+Closed under the global context
+== ClockRule.NonVacuity.control_chain_zero_sleep_long_link
+Closed under the global context
+== ClockRule.NonVacuity.control_credit_after_release
+Closed under the global context
+== ClockRule.NonVacuity.control_credit_twice
+Closed under the global context
+== ClockRule.NonVacuity.control_credit_unissued
+Closed under the global context
+== ClockRule.NonVacuity.control_first_sample_credits
+Closed under the global context
+== ClockRule.NonVacuity.control_negative_duration
+Closed under the global context
+== ClockRule.NonVacuity.control_no_first_sample
+Closed under the global context
+== ClockRule.NonVacuity.control_over_limit
+Closed under the global context
+== ClockRule.NonVacuity.control_over_shipped_limit
+Closed under the global context
+== ClockRule.NonVacuity.control_release_twice
+Closed under the global context
+== ClockRule.NonVacuity.control_release_unissued
+Closed under the global context
+== ClockRule.NonVacuity.control_reused_id
+Closed under the global context
+== ClockRule.NonVacuity.control_reused_id_after_credit
+Closed under the global context
+== ClockRule.NonVacuity.control_reused_id_after_release
+Closed under the global context
+== ClockRule.NonVacuity.limit_below_2_54
+Closed under the global context
+== ClockRule.NonVacuity.link_rows_nth
+Closed under the global context
+== ClockRule.NonVacuity.links_run
+Closed under the global context
+== ClockRule.NonVacuity.max_time_below_max_safe
+Closed under the global context
+== ClockRule.NonVacuity.mem_id_below
+Closed under the global context
+== ClockRule.NonVacuity.w1_needs_limit
+Closed under the global context
+== ClockRule.NonVacuity.w1_rows_ok
+Closed under the global context
+== ClockRule.NonVacuity.w1_timed
+Closed under the global context
+== ClockRule.NonVacuity.w1_timed_early
+Closed under the global context
+== ClockRule.NonVacuity.w2_rows_ok
+Closed under the global context
+== ClockRule.NonVacuity.w2_timed
+Closed under the global context
+== ClockRule.NonVacuity.w3_chained
+Closed under the global context
+== ClockRule.NonVacuity.w3_delivered
+Closed under the global context
+== ClockRule.NonVacuity.w3_rows_ok
+Closed under the global context
+== ClockRule.NonVacuity.w3_sleep_ok
+Closed under the global context
+== ClockRule.NonVacuity.w3_timed
+Closed under the global context
+== ClockRule.NonVacuity.w3_timed_early
+Closed under the global context
+== ClockRule.NonVacuity.w4_chained
+Closed under the global context
+== ClockRule.NonVacuity.w4_delivered
+Closed under the global context
+== ClockRule.NonVacuity.w4_rows_ok
+Closed under the global context
+== ClockRule.NonVacuity.w4_sleep_ok
+Closed under the global context
+== ClockRule.NonVacuity.w5_chained
+Closed under the global context
+== ClockRule.NonVacuity.w5_not_delivered
+Closed under the global context
+== ClockRule.NonVacuity.w5_rows_ok
+Closed under the global context
+== ClockRule.NonVacuity.w5_sleep_ok
+Closed under the global context
+== ClockRule.NonVacuity.w6_erased
+Closed under the global context
+== ClockRule.NonVacuity.w6_rows_ok
+Closed under the global context
+== ClockRule.NonVacuity.w7_as_described
+Closed under the global context
+== ClockRule.NonVacuity.w7_reading_out_of_range
+Closed under the global context
+== ClockRule.NonVacuity.w7_rows_ok
+Closed under the global context
+== ClockRule.NonVacuity.w9_at_limit
+Closed under the global context
+== ClockRule.NonVacuity.w9_links_value
+Closed under the global context
+== ClockRule.NonVacuity.w9_rows_nth
+Closed under the global context
+== ClockRule.NonVacuity.w9_rows_ok
+Closed under the global context
+== ClockRule.Refuted.R1_refuted
+Closed under the global context
+== ClockRule.Refuted.R2_refuted
+Closed under the global context
+== ClockRule.Refuted.R3_refuted
+Closed under the global context
+== ClockRule.Refuted.R3b_refuted
+Closed under the global context
+== ClockRule.Refuted.R4_refuted
+Closed under the global context
+== ClockRule.Refuted.R5_refuted
+Closed under the global context
+== ClockRule.Refuted.R6_refuted
+Closed under the global context
+== ClockRule.Refuted.R7_refuted
+Closed under the global context
+== ClockRule.Refuted.late_v1_is_rev5
+Closed under the global context
+== ClockRule.Refuted.r1_breaks
+Closed under the global context
+== ClockRule.Refuted.r1_rows_ok
+Closed under the global context
+== ClockRule.Refuted.r1_timed
+Closed under the global context
+== ClockRule.Refuted.r2_differs
+Closed under the global context
+== ClockRule.Refuted.r2_one_in_flight
+Closed under the global context
+== ClockRule.Refuted.r3_breaks
+Closed under the global context
+== ClockRule.Refuted.r3_differs
+Closed under the global context
+== ClockRule.Refuted.r3_overlap
+Closed under the global context
+== ClockRule.Refuted.r3_peak
+Closed under the global context
+== ClockRule.Refuted.r3_rows_ok
+Closed under the global context
+== ClockRule.Refuted.r3_timed
+Closed under the global context
+== ClockRule.Refuted.r4_H0_fails
+Closed under the global context
+== ClockRule.Refuted.r4_H1
+Closed under the global context
+== ClockRule.Refuted.r4_H2
+Closed under the global context
+== ClockRule.Refuted.r4_H3
+Closed under the global context
+== ClockRule.Refuted.r4_breaks
+Closed under the global context
+== ClockRule.Refuted.r4_rows_ok
+Closed under the global context
+== ClockRule.Refuted.r5_H0
+Closed under the global context
+== ClockRule.Refuted.r5_H1
+Closed under the global context
+== ClockRule.Refuted.r5_H2_fails
+Closed under the global context
+== ClockRule.Refuted.r5_H3
+Closed under the global context
+== ClockRule.Refuted.r5_breaks
+Closed under the global context
+== ClockRule.Refuted.r5_rows_ok
+Closed under the global context
+== ClockRule.Refuted.r6_H0
+Closed under the global context
+== ClockRule.Refuted.r6_H1
+Closed under the global context
+== ClockRule.Refuted.r6_H2
+Closed under the global context
+== ClockRule.Refuted.r6_H3_fails
+Closed under the global context
+== ClockRule.Refuted.r6_breaks
+Closed under the global context
+== ClockRule.Refuted.r6_rows_ok
+Closed under the global context
+== ClockRule.Refuted.r7_H0
+Closed under the global context
+== ClockRule.Refuted.r7_H1_fails
+Closed under the global context
+== ClockRule.Refuted.r7_H2
+Closed under the global context
+== ClockRule.Refuted.r7_H3
+Closed under the global context
+== ClockRule.Refuted.r7_breaks
+Closed under the global context
+== ClockRule.Refuted.r7_rows_ok
+Closed under the global context
+== ClockRule.Refuted.timed_split
+Closed under the global context
+== ClockRule.Statements.C1
+Closed under the global context
+== ClockRule.Statements.C10
+Closed under the global context
+== ClockRule.Statements.C11
+Closed under the global context
+== ClockRule.Statements.C12
+Closed under the global context
+== ClockRule.Statements.C12a
+Closed under the global context
+== ClockRule.Statements.C13
+Closed under the global context
+== ClockRule.Statements.C14
+Closed under the global context
+== ClockRule.Statements.C15
+Closed under the global context
+== ClockRule.Statements.C16
+Closed under the global context
+== ClockRule.Statements.C2
+Closed under the global context
+== ClockRule.Statements.C3
+Closed under the global context
+== ClockRule.Statements.C4
+Closed under the global context
+== ClockRule.Statements.C5
+Closed under the global context
+== ClockRule.Statements.C6
+Closed under the global context
+== ClockRule.Statements.C7
+Closed under the global context
+== ClockRule.Statements.C8
+Closed under the global context
+== ClockRule.Statements.C9
+Closed under the global context
 == Durable.Arrival.arrival_before_cut_follow
 Closed under the global context
 == Durable.Arrival.arrival_compatible_ideal

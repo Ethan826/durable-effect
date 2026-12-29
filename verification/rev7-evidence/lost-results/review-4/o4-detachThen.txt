@@ -1,0 +1,31 @@
+mutant=none op=detachThen 8.0s {"programs":320,"histories":35369,"capped":0,"long":0,"stuck":334,"loops":0,"heldCancels":4807}
+-- HANG nothing pending, no violation, exit held: 334
+     detachThen never noop none  <= a=lost, w=ok
+     detachThen never fail none  <= a=lost, w=ok
+     detachThen never step none  <= a=lost, w=ok
+     detachThen never nest none  <= a=lost, w=ok
+     detachThen never plain none  <= a=lost, w=ok
+-- INFO a body run is issued after the root's exit, invocation completes: 1616
+     detachThen step noop none  <= a=lost, w=ok, a.r1=ok
+     detachThen step fail none  <= a=lost, w=ok, a.r1=ok
+     detachThen step step none  <= a=lost, w=ok, a.r1=ok
+     detachThen step nest none  <= a=lost, w=ok, a.r1=ok
+     detachThen tstep noop none  <= a=lost, w=ok, a.t=ok
+-- INFO a run with a recovery is still awaited when closing begins, invocation completes: 4060
+     detachThen noop noop none  <= w=ok
+     detachThen noop fail none  <= w=ok
+     detachThen noop step none  <= w=ok
+     detachThen noop nest none  <= w=ok
+     detachThen fail noop none  <= w=ok
+-- INFO recovery failed, root SUCCEEDS: 5359
+     detachThen fail noop none  <= a=lost, w=ok
+     detachThen fail fail none  <= a=lost, w=ok
+     detachThen fail step none  <= a=lost, w=ok
+     detachThen fail nest none  <= a=lost, w=ok
+     detachThen fail plain none  <= a=lost, w=ok
+-- P5b stopped by another run's violation: 10431
+     detachThen step noop none  <= a=lost, a.r1=lost
+     detachThen step fail none  <= a=lost, a.r1=lost
+     detachThen step step none  <= a=lost, a.r1=lost
+     detachThen step nest none  <= a=lost, a.r1=lost
+     detachThen step plain none  <= a=lost, a.r1=lost
