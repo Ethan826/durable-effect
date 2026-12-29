@@ -1,0 +1,125 @@
+# The long checks that no other workflow runs, started by hand ("Run
+# workflow") so that they don't run on a laptop. Each choice is one fixed
+# command from verification/README.md or verification/rev6-check/README.md.
+# The output is in the job log and in the artifact long-check-<check>-<run id>.
+# "all" starts them together, at most 6 jobs at once.
+#
+# Keep this file on main only (proofs.yml says why).
+name: Long checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to check"
+        type: string
+        default: dossier-fuel
+      check:
+        description: "Check"
+        type: choice
+        options:
+          - all
+          - quotient-full
+          - ticks-2-2-2
+          - slice-readings
+          - slice-ticks
+          - causes
+          - time-rule-oracle
+          - random-walks
+
+concurrency:
+  group: long-checks-${{ github.run_id }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.list.outputs.checks }}
+    steps:
+      - name: List the checks to run
+        id: list
+        env:
+          CHECK: ${{ inputs.check }}
+        run: |
+          every='["quotient-full","ticks-2-2-2","slice-readings",'
+          every+='"slice-ticks","causes","time-rule-oracle","random-walks"]'
+          if [ "$CHECK" = all ]; then
+            echo "checks=$every" >> "$GITHUB_OUTPUT"
+          else
+            jq -e --arg c "$CHECK" 'index($c) != null' <<< "$every"
+            echo "checks=$(jq -nc --arg c "$CHECK" '[$c]')" \
+              >> "$GITHUB_OUTPUT"
+          fi
+
+  check:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        check: ${{ fromJSON(needs.plan.outputs.checks) }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      - name: Install the pinned packages
+        run: |
+          npm install --global bun@1.5.0
+          bun install --frozen-lockfile
+      - name: Run
+        working-directory: verification/rev6-check
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          case "$CHECK" in
+            quotient-full) cmd=(node quotient.check.mjs full) ;;
+            ticks-2-2-2) cmd=(node tick.check.mjs 2 2 2 4) ;;
+            slice-readings) cmd=(node slice.check.mjs readings) ;;
+            slice-ticks) cmd=(node slice.check.mjs ticks) ;;
+            causes) cmd=(node causes.check.mjs) ;;
+            time-rule-oracle)
+              cmd=(node ../time-rule-oracle/oracle-v3.mjs) ;;
+            random-walks) cmd=(node tools/random-walks.mjs 30000 3) ;;
+            *) echo "::error::unknown check '$CHECK'"; exit 1 ;;
+          esac
+          echo "commit $(git rev-parse HEAD): ${cmd[*]}" \
+            | tee "$RUNNER_TEMP/out.txt"
+          "${cmd[@]}" 2>&1 | tee -a "$RUNNER_TEMP/out.txt"
+          # Each check must end with its own success line, so a module that
+          # only exports functions can't pass. random-walks.mjs exits 0 even
+          # if a predicate fails, so its output must be its count line alone.
+          case "$CHECK" in
+            quotient-full) want='quotient sound' ;;
+            time-rule-oracle) want='^PASS$' ;;
+            causes) want='all passed' ;;
+            random-walks) want='model errors 0$' ;;
+            *) want='.' ;;
+          esac
+          tail -n +2 "$RUNNER_TEMP/out.txt" > "$RUNNER_TEMP/body.txt"
+          grep -qE "$want" "$RUNNER_TEMP/body.txt"
+          if [ "$CHECK" = random-walks ]; then
+            [ "$(wc -l < "$RUNNER_TEMP/body.txt")" -eq 1 ]
+          fi
+      - name: Keep the output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: long-check-${{ matrix.check }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/out.txt
