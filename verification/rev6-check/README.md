@@ -164,7 +164,9 @@ report and exits 0 or 1 as usual. They exit 2, before any report, on:
 ## Running the tier on GitHub
 
 `.github/workflows/tier.yml` runs the sharded tier on GitHub's free
-runners. To start it, open the Actions tab, choose the Tier workflow
+runners. That file is only on `main`: if this branch has a copy that
+differs, its pull request conflicts and GitHub runs no checks on it. To
+start the tier, open the Actions tab, choose the Tier workflow
 and press "Run workflow". The inputs are `ref` (the branch, tag or
 commit to check, default `dossier-fuel`), `fibers`, `statements` and
 `ops` (default 2, 3 and 3), `tier` (`main` or `clock`), `shards` (1 to
