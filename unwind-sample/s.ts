@@ -1,0 +1,22 @@
+// bun s.ts <shard> <shards> <seed> <seconds> [no-H]
+import { go, M } from "./h.ts"; const { Effect, Fiber } = M;
+const [shard, , seed, secs] = process.argv.slice(2, 6).map(Number), noH = process.argv.includes("no-H");
+let s = (seed * 1000 + shard) >>> 0; const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const KS = noH ? "OQUTCEAFGJXV" : "OQUTCEAFGJXHV"; const gen = (d: number): string => { const k = d === 0 ? "O" : KS[Math.floor(rnd() * KS.length)]; return k === "O" ? "O" : k === "Q" ? `Q(${gen(d - 1)},${gen(d - 1)})` : `${k}(${gen(d - 1)})`; };
+const parse = (t: string): any => { let i = 0; const p = (): any => { const k = t[i++]; if (k === "O") return { k }; i++; const a = [p()]; if (t[i] === ",") { i++; a.push(p()); } i++; return { k, a }; }; return p(); };
+const build = (x: any, n: any, path: string): any => { const b = (i = 0, q = "") => build(x, n.a[i], path + n.k + i + q), mark = x.log("MARK " + path + n.k), end = (e: any) => Effect.andThen(e, mark);
+ const joined = (e: any) => Effect.flatMap(Effect.forkChild(e, { startImmediately: true }), (f: any) => Fiber.join(f));
+ switch (n.k) { case "O": return x.op(path); case "Q": return Effect.andThen(b(0), b(1)); case "U": return Effect.uninterruptible(end(b())); case "T": return Effect.raceFirst(b(), x.op("timer" + path)); case "C": return joined(b());
+  case "E": return Effect.forEach([1, 2, 3], (i: number) => b(0, "#" + i), { concurrency: 2 }); case "A": return Effect.forEach([1, 2, 3], (i: number) => b(0, "#" + i), { concurrency: 3 });
+  case "F": return Effect.ensuring(Effect.never, end(b())); case "G": return Effect.ensuring(Effect.void, end(b())); case "J": return Effect.flatMap(Effect.forkChild(b(), { startImmediately: true }), (f: any) => Effect.ensuring(Effect.never, end(Fiber.join(f))));
+  case "X": return Effect.acquireUseRelease(Effect.forkChild(b(), { startImmediately: true }), () => Effect.never, (f: any) => end(Fiber.join(f)));
+  case "H": return Effect.flatMap(Effect.forEach([1, 2], (i: number) => Effect.forkDetach(b(0, "#" + i)), { concurrency: 2 }), (fs: any) => end(Effect.forEach(fs, (f: any) => Fiber.join(f)))); default: return Effect.ensuring(Effect.never, Effect.forkDetach(b())); } };
+const prog = (ts: string[]) => (x: any) => Effect.andThen(Effect.forEach(ts, (t, i) => Effect.forkDetach(build(x, parse(t), i + ":"), { startImmediately: true })), Effect.succeed(1));
+const hold = { includes: (n: string) => n.startsWith("timer") };
+const V: any = { snapshot: {}, "snapshot+exit": { exitRule: 1 }, "each+exit": { judge: "each", exitRule: 1 }, "each+exit+inherit": { judge: "each", exitRule: 1, dead: "inherit" }, "orphan+exit": { rule: "orphan", exitRule: 1 }, "orphan+exit+inherit": { rule: "orphan", exitRule: 1, dead: "inherit" }, "MUTANT all": { rule: "all", exitRule: 1 } };
+const seen = new Set<string>(), T: any = {}; let n = 0, diff = 0, ex: any = {}; const t0 = Date.now();
+const once = (ts: string[]) => { const key = ts.join(";"); n++; if (seen.has(key)) return; seen.add(key); const marks = (r: any) => new Set(r.log.filter((l: string) => l.startsWith("MARK"))); const base = go(prog(ts), { rule: "top", exitRule: 1, hold }), bm = marks(base); const res: any = {};
+ for (const [v, o] of Object.entries(V)) { const r = go(prog(ts), { ...(o as any), hold }); res[v] = r; const c = T[v] ??= { lost: 0, lostNoUnknown: 0, unknown: 0, ends: {} }; c.ends[r.end] = (c.ends[r.end] ?? 0) + 1; if (r.unknown) c.unknown++; const m = marks(r), l = [...bm].filter((y) => !m.has(y)); if (l.length) { if (process.env.LIST === v) console.log("LOST", key, l.join(",")); c.lost++; if (!r.unknown) { c.lostNoUnknown++; if (!ex[v] || key.length < ex[v].length) ex[v] = key; } } }
+ if (res["each+exit"].log.join() !== res["orphan+exit"].log.join()) { diff++; if (!ex.diff || key.length < ex.diff.length) ex.diff = key; } };
+if (process.env.P) { const ts = process.env.P.split(";"); for (const v of ["top", ...Object.keys(V)]) { const r = go(prog(ts), { ...(v === "top" ? { rule: "top", exitRule: 1 } : V[v]), hold }); console.log(v, r.end, r.unknown, r.log.join(" | ")); } }
+else { while (Date.now() - t0 < secs * 1000) once(rnd() < 0.5 ? [gen(3)] : [gen(2), gen(3)]); console.log(JSON.stringify({ shard, seed, noH, sampled: n, distinct: seen.size, eachVersusOrphanDiffer: diff })); for (const v in T) console.log(v.padEnd(22), JSON.stringify(T[v])); console.log("shortest examples", JSON.stringify(ex)); }

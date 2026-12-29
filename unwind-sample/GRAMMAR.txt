@@ -1,0 +1,10 @@
+Review 5. Written before the first run of s.ts.
+PROGRAM: a root that forks 1 or 2 background fibers (forkDetach, started at once) and returns. No cancel, no crash, no journal: this tests only which fibers are interrupted.
+BODY, depth at most 3: O durable op; Q(b,b) sequence; U(b) region with a mark at its end; T(b) race of b with a timer that never fires; C(b) attached child, joined; E(b) forEach of 3 copies, concurrency 2; A(b) the same with concurrency 3;
+ F(b) finalizer of never, with a mark; G(b) finalizer already started, with a mark; J(b) attached child made first, joined by the finalizer of never, with a mark; X(b) acquireUseRelease: child made in acquire, use = never, release joins, mark;
+ H(b) detached by the 2 children of a concurrent forEach, then joined, with a mark; V(b) finalizer detaches b.
+RESULTS: durable results are delivered oldest first, one per turn. At most 60 turns.
+CHECK lost: a mark reached when the executor interrupts only the background fibers themselves (what plain Effect's interruption of the owners does) is not reached under the rule. unknown: a fiber without a known creator. ends: how it ended.
+RULES: snapshot (text, protection judged once per round); each (judged just before each interruption); orphan (interrupt every live fiber whose creator has ended; mask not read). Each with and without exitRule and dead=inherit.
+SAMPLING: mulberry32 with Math.imul; distinct program strings are counted; shard seeds are seed*1000+shard.
+MUTANT that must be caught: all (interrupt every live fiber, the first version of C52).

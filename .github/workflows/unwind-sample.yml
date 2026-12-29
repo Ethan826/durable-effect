@@ -1,0 +1,46 @@
+# A one-off sample for design revision 7: which background fibers may be
+# interrupted once the handler has returned. It runs only on this
+# throwaway branch. unwind-sample/GRAMMAR.txt says what is sampled.
+name: Unwind sample
+on:
+  push:
+    branches: [ci-unwind-sample]
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.6.0
+          package-manager-cache: false
+      - run: npm install --global bun@1.5.0 && bun install --frozen-lockfile
+      - name: Sample, with and without the helper shape
+        working-directory: unwind-sample
+        env:
+          COPY: "1"
+          LIST: orphan+exit+inherit
+          SHARD: ${{ matrix.shard }}
+        run: |
+          bun s.ts "$SHARD" 12 31 1200 > all.txt & a=$!
+          bun s.ts "$SHARD" 12 32 1200 no-H > no-h.txt & b=$!
+          wait "$a"; wait "$b"
+          code=0
+          node judge.mjs all.txt || code=1
+          node judge.mjs no-h.txt || code=1
+          exit "$code"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: unwind-sample-${{ matrix.shard }}
+          path: unwind-sample/*.txt
